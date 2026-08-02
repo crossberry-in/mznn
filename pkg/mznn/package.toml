@@ -2,18 +2,23 @@
 name = "mznn"
 version = "1.0.0"
 category = "science"
-description = "Mozhi Neural Network — Python + C++ neural network library used from Mozhi (.mz)"
+description = "Mozhi Neural Network — Python + C++ + Julia + JavaScript, auto-download from GitHub"
 license = "MIT"
 edition = "2024"
 repository = "https://github.com/crossberry-in/mznn"
+release = "v1.0.0"
 
 [modules]
-mznn = "Neural network wrapper: train, predict, demo"
+mznn = "Multi-language neural network: train, predict, demo (4 languages)"
 
 [exports]
 demo = "mznn.demo"
 demo_cpp = "mznn.demo_cpp"
+demo_js = "mznn.demo_js"
+demo_julia = "mznn.demo_julia"
+demo_all = "mznn.demo_all"
 train = "mznn.train"
+train_custom = "mznn.train_custom"
 predict = "mznn.predict"
 create_xor_data = "mznn.create_xor_data"
 info = "mznn.info"
