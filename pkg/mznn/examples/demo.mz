@@ -1,0 +1,2 @@
+import mod from "../src/mod.mz"
+mod.demo()

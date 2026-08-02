@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.o
+*.exe
+mznn_cpp
+*.json
+!package.toml

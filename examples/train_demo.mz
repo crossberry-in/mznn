@@ -1,0 +1,43 @@
+# ============================================================
+# mznn — Training Demo from Mozhi
+# Run: mozhi-interpreter examples/train_demo.mz
+# ============================================================
+
+import mod from "../mz/mznn.mz"
+
+echo("=== mznn: Training Pipeline ===")
+echo("")
+
+# 1. Create XOR data
+echo("--- Step 1: Create XOR dataset ---")
+data_path = mod.create_xor_data()
+echo("Data: " + data_path)
+echo("Contents:")
+echo(read_file(data_path))
+echo("")
+
+# 2. Train the model
+echo("--- Step 2: Train neural network ---")
+echo("Architecture: [2, 4, 1] — 2 inputs, 4 hidden, 1 output")
+echo("Activation: sigmoid")
+echo("Epochs: 1000")
+echo("")
+result = mod.train(data_path, "2 4 1", 1000, "/tmp/mznn_model.json")
+echo("")
+
+# 3. Test predictions
+echo("--- Step 3: Test predictions ---")
+echo("Testing all XOR inputs:")
+
+inputs = ["0,0", "0,1", "1,0", "1,1"]
+expected = ["0", "1", "1", "0"]
+i = 0
+while i < 4 {
+    echo("")
+    echo("Input: " + inputs[i] + " (expected: " + expected[i] + ")")
+    mod.predict("/tmp/mznn_model.json", inputs[i])
+    i = i + 1
+}
+
+echo("")
+echo("=== Training pipeline complete! ===")

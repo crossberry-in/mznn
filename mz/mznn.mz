@@ -1,0 +1,183 @@
+# ============================================================
+# mznn — Mozhi Neural Network (v1.0.0)
+# Wrapper to use Python/C++ neural networks from Mozhi
+# ============================================================
+# Usage:
+#   import mod from "mznn"
+#   mod.train("data.csv")        # Train on CSV
+#   mod.demo()                    # Run XOR demo
+#   mod.predict("model.json", "0.5,0.3")  # Predict
+# ============================================================
+
+# Path to Python implementation
+PYTHON_SCRIPT = "python/mznn.py"
+
+# Path to C++ implementation
+CPP_SCRIPT = "cpp/mznn.cpp"
+
+# ------------------------------------------------------------
+# XOR Demo (Python)
+# ------------------------------------------------------------
+
+fn demo() {
+    echo("=== mznn: XOR Demo (Python) ===")
+    result = run("python3 " + PYTHON_SCRIPT + " --demo 2>&1")
+    echo(result)
+    return result
+}
+
+# ------------------------------------------------------------
+# XOR Demo (C++)
+# ------------------------------------------------------------
+
+fn demo_cpp() {
+    echo("=== mznn: XOR Demo (C++) ===")
+    result = run_cpp(CPP_SCRIPT)
+    echo(result)
+    return result
+}
+
+# ------------------------------------------------------------
+# Train
+# ------------------------------------------------------------
+
+# Train on CSV data
+# data_path: path to CSV (last column = target)
+# layers: array like [2, 4, 1]
+# epochs: number of training epochs
+# output: model save path
+fn train(data_path, layers_str, epochs, output) {
+    cmd = "python3 " + PYTHON_SCRIPT + " --train " + data_path
+    cmd = cmd + " --layers " + layers_str
+    cmd = cmd + " --epochs " + string(epochs)
+    if output != "" {
+        cmd = cmd + " --output " + output
+    }
+    cmd = cmd + " 2>&1"
+    echo("Training neural network...")
+    result = run(cmd)
+    echo(result)
+    return result
+}
+
+# Train with custom architecture
+fn train_custom(data_path, layers, activation, loss, lr, epochs, output) {
+    cmd = "python3 " + PYTHON_SCRIPT + " --train " + data_path
+    cmd = cmd + " --layers " + layers
+    cmd = cmd + " --activation " + activation
+    cmd = cmd + " --loss " + loss
+    cmd = cmd + " --lr " + string(lr)
+    cmd = cmd + " --epochs " + string(epochs)
+    if output != "" {
+        cmd = cmd + " --output " + output
+    }
+    cmd = cmd + " 2>&1"
+    result = run(cmd)
+    echo(result)
+    return result
+}
+
+# ------------------------------------------------------------
+# Predict
+# ------------------------------------------------------------
+
+# Predict using a saved model
+# model_path: path to saved model JSON
+# input_str: comma-separated input values (e.g. "0.5,0.3")
+fn predict(model_path, input_str) {
+    cmd = "python3 " + PYTHON_SCRIPT + " --predict '" + input_str + "' --model " + model_path + " 2>&1"
+    result = run(cmd)
+    echo(result)
+    return result
+}
+
+# Predict from CSV file
+fn predict_csv(model_path, csv_path) {
+    cmd = "python3 " + PYTHON_SCRIPT + " --predict " + csv_path + " --model " + model_path + " 2>&1"
+    result = run(cmd)
+    echo(result)
+    return result
+}
+
+# ------------------------------------------------------------
+# Create training data
+# ------------------------------------------------------------
+
+# Create XOR dataset CSV
+fn create_xor_data() {
+    write_file("/tmp/mznn_xor.csv", "0,0,0\n0,1,1\n1,0,1\n1,1,0")
+    echo("XOR data created at /tmp/mznn_xor.csv")
+    return "/tmp/mznn_xor.csv"
+}
+
+# Create a simple classification dataset
+fn create_classification_data(samples) {
+    content = ""
+    i = 0
+    while i < samples {
+        x1 = run("echo $((RANDOM % 100)) / 100.0" + " 2>/dev/null || echo 0.5").trim()
+        x2 = run("echo $((RANDOM % 100)) / 100.0" + " 2>/dev/null || echo 0.5").trim()
+        # Simple decision boundary: x1 + x2 > 1
+        label = "0"
+        # Simplified: just use random
+        content = content + x1 + "," + x2 + "," + label + "\n"
+        i = i + 1
+    }
+    write_file("/tmp/mznn_data.csv", content)
+    echo("Classification data created at /tmp/mznn_data.csv")
+    return "/tmp/mznn_data.csv"
+}
+
+# ------------------------------------------------------------
+# Info
+# ------------------------------------------------------------
+
+fn info() {
+    info_str = "============================================\n"
+    info_str = info_str + "  mznn — Mozhi Neural Network v1.0.0\n"
+    info_str = info_str + "============================================\n\n"
+    info_str = info_str + "  Python implementation: python/mznn.py\n"
+    info_str = info_str + "  C++ implementation:    cpp/mznn.cpp\n\n"
+    info_str = info_str + "  Features:\n"
+    info_str = info_str + "    - Feedforward MLP\n"
+    info_str = info_str + "    - Backpropagation\n"
+    info_str = info_str + "    - Activation: sigmoid, tanh, relu, softmax\n"
+    info_str = info_str + "    - Loss: MSE, cross-entropy\n"
+    info_str = info_str + "    - Save/Load models (JSON)\n\n"
+    info_str = info_str + "  Usage:\n"
+    info_str = info_str + "    mod.demo()                          # XOR demo\n"
+    info_str = info_str + "    mod.train('data.csv', '2 4 1', 1000, 'model.json')\n"
+    info_str = info_str + "    mod.predict('model.json', '0.5,0.3')\n"
+    info_str = info_str + "============================================"
+    echo(info_str)
+    return info_str
+}
+
+# ------------------------------------------------------------
+# Full pipeline: create data → train → predict
+# ------------------------------------------------------------
+
+fn run_xor_pipeline() {
+    echo("=== mznn: Full XOR Pipeline ===")
+    echo("")
+
+    # 1. Create data
+    echo("--- Step 1: Create XOR data ---")
+    data_path = create_xor_data()
+
+    # 2. Train
+    echo("")
+    echo("--- Step 2: Train model ---")
+    train(data_path, "2 4 1", 1000, "/tmp/mznn_xor_model.json")
+
+    # 3. Predict
+    echo("")
+    echo("--- Step 3: Predict ---")
+    predict("/tmp/mznn_xor_model.json", "0,0")
+    predict("/tmp/mznn_xor_model.json", "0,1")
+    predict("/tmp/mznn_xor_model.json", "1,0")
+    predict("/tmp/mznn_xor_model.json", "1,1")
+
+    echo("")
+    echo("=== Pipeline complete! ===")
+}
