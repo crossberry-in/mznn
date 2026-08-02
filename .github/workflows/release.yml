@@ -1,0 +1,50 @@
+name: Build & Release mznn
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Create Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: "mznn ${{ github.ref_name }}"
+          body: |
+            # mznn ${{ github.ref_name }} — Mozhi Neural Network
+            
+            Multi-language neural network: Python, C++, Julia, JavaScript.
+            
+            ## Download
+            
+            ```bash
+            # From Mozhi (auto-downloads on import):
+            import mod from "mznn"
+            mod.demo()
+            ```
+            
+            ## Languages
+            - Python (numpy)
+            - C++ (no deps)
+            - JavaScript (Node.js)
+            - Julia
+          files: |
+            python/mznn.py
+            cpp/mznn.cpp
+            javascript/mznn.js
+            julia/mznn.jl
+            mz/mznn.mz
+            pkg/mznn/package.toml
+          draft: false
+          prerelease: false

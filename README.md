@@ -1,175 +1,175 @@
 # mznn — Mozhi Neural Network
 
-A lightweight neural network library for the Mozhi programming language. Uses Python (numpy) and C++ implementations, controlled from Mozhi (.mz) via `run_py()` and `run_cpp()`.
+A multi-language neural network library for Mozhi. Python + C++ + Julia + JavaScript implementations, controlled from Mozhi (.mz) via `run_py()`, `run_cpp()`, and `run()`.
 
-## Features
-
-- **Feedforward MLP** — Multi-layer perceptron with configurable architecture
-- **Backpropagation** — Gradient descent with mini-batch training
-- **Activation functions** — sigmoid, tanh, relu, softmax
-- **Loss functions** — MSE, cross-entropy
-- **Save/Load** — Model serialization as JSON
-- **Dual implementation** — Python (numpy) and C++ (no dependencies)
-- **Mozhi integration** — Control everything from .mz files
+**No local files needed** — the .mz wrapper auto-downloads from the GitHub release.
 
 ## Quick Start
 
-### From Mozhi (.mz)
+### From Mozhi (auto-download)
 
 ```mozhi
-import mod from "mz/mznn.mz"
+import mod from "mznn"
 
-# Run XOR demo
-mod.demo()
+# Auto-downloads implementations from GitHub on first use
+mod.demo()        # Python XOR demo
+mod.demo_cpp()    # C++ XOR demo (compiles on the fly)
+mod.demo_js()     # JavaScript XOR demo
+mod.demo_all()    # Run all available language demos
 
-# Train a model
+# Train on CSV data
 mod.train("data.csv", "2 4 1", 1000, "model.json")
 
 # Predict
 mod.predict("model.json", "0.5,0.3")
 ```
 
-### Full Pipeline
+### Install via pkg
 
-```mozhi
-import mod from "mz/mznn.mz"
-
-# Run complete XOR pipeline: create data → train → predict
-mod.run_xor_pipeline()
+```bash
+pkg install mznn
 ```
 
-### From Python directly
+## 4 Language Implementations
+
+| Language | File | Features | Dependencies |
+|----------|------|----------|--------------|
+| **Python** | `python/mznn.py` | Full MLP, mini-batch, save/load, softmax | numpy |
+| **C++** | `cpp/mznn.cpp` | MLP, backprop, Xavier init | none (g++ to compile) |
+| **JavaScript** | `javascript/mznn.js` | ES6 class, Box-Muller init | Node.js |
+| **Julia** | `julia/mznn.jl` | Full MLP with modules | Julia |
+
+## Features
+
+- **Feedforward MLP** — Configurable architecture (any number of layers)
+- **Backpropagation** — Gradient descent with mini-batch training
+- **Activation functions** — sigmoid, tanh, relu, softmax
+- **Loss functions** — MSE, cross-entropy
+- **Save/Load** — Model serialization as JSON
+- **Auto-download** — .mz wrapper downloads from GitHub release
+- **XOR demo** — Classic XOR problem, 100% accuracy in all languages
+
+## How Auto-Download Works
+
+When you `import mod from "mznn"` and call `demo()`, the wrapper:
+
+1. Checks if `python/mznn.py` exists locally
+2. If not, checks `.mozhi/libs/mznn/`
+3. If still not found, downloads from `https://github.com/crossberry-in/mznn/releases/download/v1.0.0/mznn.py`
+4. Caches the file in `.mozhi/libs/mznn/` for future use
+5. Runs the implementation
+
+This means you can use mznn **without cloning the repo** — just import it.
+
+## Usage Examples
+
+### XOR Demo (all languages)
+
+```mozhi
+import mod from "mznn"
+mod.demo_all()
+```
+
+### Train a Custom Model
+
+```mozhi
+import mod from "mznn"
+
+# Create training data
+write_file("data.csv", "0,0,0\n0,1,1\n1,0,1\n1,1,0")
+
+# Train
+mod.train("data.csv", "2 4 1", 2000, "model.json")
+
+# Predict
+mod.predict("model.json", "0,1")  # Should output ~1.0
+```
+
+### From Python Directly
 
 ```python
 from mznn import NeuralNetwork
 import numpy as np
 
-# XOR problem
 X = np.array([[0,0], [0,1], [1,0], [1,1]])
 y = np.array([[0], [1], [1], [0]])
 
-# Create and train
 nn = NeuralNetwork([2, 4, 1], activation='tanh', learning_rate=0.5)
 nn.train(X, y, epochs=2000)
-
-# Predict
-print(nn.predict(X))
-print(f"Accuracy: {nn.accuracy(X, y)}")
-
-# Save
+print(nn.predict(X))  # 100% accuracy
 nn.save('model.json')
 ```
 
-### From C++ directly
+### From C++ Directly
 
 ```bash
 g++ -O2 -o mznn cpp/mznn.cpp
 ./mznn --demo
+```
+
+### From JavaScript Directly
+
+```bash
+node javascript/mznn.js
 ```
 
 ## Architecture
 
 ```
 mznn/
-├── python/
-│   ├── mznn.py          # Python implementation (numpy)
-│   └── __init__.py      # Package init
-├── cpp/
-│   └── mznn.cpp         # C++ implementation (no deps)
-├── mz/
-│   └── mznn.mz          # Mozhi wrapper (calls Python/C++)
-├── pkg/
-│   └── mznn/
-│       ├── package.toml  # Package metadata
-│       ├── src/mod.mz    # Same as mz/mznn.mz
-│       ├── README.md
-│       ├── examples/
-│       └── tests/
+├── python/mznn.py          # Python (numpy, 250+ lines)
+├── cpp/mznn.cpp            # C++ (no deps, 280+ lines)
+├── javascript/mznn.js      # JavaScript (Node.js, 200+ lines)
+├── julia/mznn.jl           # Julia (200+ lines)
+├── mz/mznn.mz              # Mozhi wrapper (auto-download, multi-language)
+├── pkg/mznn/               # PKG manager package
+│   ├── package.toml
+│   ├── src/mod.mz
+│   └── ...
 ├── examples/
-│   ├── xor_demo.mz      # XOR demo from Mozhi
-│   ├── train_demo.mz    # Training demo
-│   └── data.csv         # Sample data
-├── tests/
-│   └── test_basic.mz    # Basic tests
-└── README.md            # This file
+│   ├── xor_demo.mz
+│   ├── train_demo.mz
+│   └── data.csv
+├── tests/test_basic.mz
+├── .github/workflows/release.yml  # Auto-release on tag
+└── README.md
 ```
 
-## API
+## GitHub Release
 
-### Mozhi (`mz/mznn.mz`)
+All files are available as release assets:
 
-| Function | Description |
-|----------|-------------|
-| `demo()` | Run XOR demo using Python |
-| `demo_cpp()` | Run XOR demo using C++ |
-| `train(data, layers, epochs, output)` | Train on CSV data |
-| `train_custom(data, layers, act, loss, lr, epochs, output)` | Train with custom params |
-| `predict(model, input)` | Predict using saved model |
-| `predict_csv(model, csv)` | Predict from CSV file |
-| `create_xor_data()` | Create XOR dataset CSV |
-| `info()` | Show library info |
-| `run_xor_pipeline()` | Full pipeline: data → train → predict |
+```
+https://github.com/crossberry-in/mznn/releases/download/v1.0.0/mznn.py
+https://github.com/crossberry-in/mznn/releases/download/v1.0.0/mznn.cpp
+https://github.com/crossberry-in/mznn/releases/download/v1.0.0/mznn.js
+https://github.com/crossberry-in/mznn/releases/download/v1.0.0/mznn.jl
+https://github.com/crossberry-in/mznn/releases/download/v1.0.0/mznn.mz
+https://github.com/crossberry-in/mznn/releases/download/v1.0.0/package.toml
+```
 
-### Python (`python/mznn.py`)
-
-| Class/Function | Description |
-|----------------|-------------|
-| `NeuralNetwork(layers, activation, loss, lr)` | Create network |
-| `nn.train(X, y, epochs, batch_size)` | Train |
-| `nn.predict(X)` | Predict |
-| `nn.predict_class(X)` | Binary classification |
-| `nn.accuracy(X, y)` | Compute accuracy |
-| `nn.save(filepath)` | Save to JSON |
-| `NeuralNetwork.load(filepath)` | Load from JSON |
-| `Activation` | sigmoid, tanh, relu, softmax |
-| `Loss` | MSE, cross-entropy |
-
-### CLI
+## In mozhi-pkg Registry
 
 ```bash
-# Python
-python3 python/mznn.py --demo
-python3 python/mznn.py --train data.csv --layers 2 4 1 --epochs 1000 --output model.json
-python3 python/mznn.py --predict "0.5,0.3" --model model.json
-
-# C++
-g++ -O2 -o mznn cpp/mznn.cpp
-./mznn --demo
+pkg install mznn
 ```
 
-## Examples
-
-### XOR Problem
+Or just import directly — the wrapper handles everything:
 
 ```mozhi
-import mod from "mz/mznn.mz"
-mod.run_xor_pipeline()
-```
-
-Output:
-```
-=== mznn: Full XOR Pipeline ===
---- Step 1: Create XOR data ---
-XOR data created at /tmp/mznn_xor.csv
---- Step 2: Train model ---
-Training neural network...
-Epoch 0/1000 — loss: 0.250000 — acc: 0.5000
-...
-Epoch 999/1000 — loss: 0.001234 — acc: 1.0000
---- Step 3: Predict ---
-Predictions:
-  Input 0: [0.0123] (expected 0)
-  Input 1: [0.9876] (expected 1)
-  Input 2: [0.9891] (expected 1)
-  Input 3: [0.0105] (expected 0)
-=== Pipeline complete! ===
+import mod from "mznn"
+mod.demo()
 ```
 
 ## Requirements
 
-- **Mozhi v2.4.0+** (for `run_py()`, `run_cpp()`, `write_file()`)
-- **Python 3** with `numpy` (for Python implementation)
+- **Mozhi v2.4.0+** (for `run_py()`, `run_cpp()`, `run()`, file I/O)
+- **Python 3 + numpy** (for Python implementation)
 - **g++** (for C++ implementation)
+- **Node.js** (for JavaScript implementation)
+- **Julia** (for Julia implementation)
+
+You only need ONE of the above — the wrapper auto-detects what's available.
 
 ## License
 
