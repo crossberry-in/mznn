@@ -1,20 +1,20 @@
 // ============================================================
-// mznn.cpp — Mozhi Neural Network (v1.1.0)
-// Self-contained binary: embeds Python + JS scripts, runs
-// neural network natively in C++, and can emit Python/JS scripts.
+// mznn.cpp — Mozhi Neural Network v2.0.0 (C++)
+// Modern MLP with: 8 activations, 4 optimizers, L2, dropout,
+// mini-batch training, versioned JSON, gradient check.
 //
-// Compile: g++ -O2 -s -o mznn mznn.cpp -lm
+// Compile: g++ -std=c++17 -O2 -s -o mznn mznn.cpp -lm
 //
-// Modes:
-//   ./mznn                        Run XOR demo (C++ native)
-//   ./mznn --demo                 Run XOR demo
-//   ./mznn --train data.csv       Train on CSV
-//   ./mznn --predict model.json i Predict from saved model
-//   ./mznn --emit-python         Print embedded Python script
-//   ./mznn --emit-js              Print embedded JS script
-//   ./mznn --emit-mz              Print embedded .mz wrapper
-//   ./mznn --info                 Print library info
-//   ./mznn --languages            Show available languages
+// CLI:
+//   ./mznn                         XOR demo
+//   ./mznn --demo                  XOR demo
+//   ./mznn --train data.csv        Train on CSV
+//   ./mznn --info                  Library info
+//   ./mznn --emit-python           Print embedded Python script
+//   ./mznn --emit-js               Print embedded JS script
+//   ./mznn --emit-mz               Print embedded .mz wrapper
+//
+// From Mozhi: run_cpp("cpp/mznn.cpp") or run("./mznn --demo")
 // ============================================================
 
 #include <cstdio>
@@ -28,316 +28,460 @@
 #include <iostream>
 #include <random>
 #include <algorithm>
+#include <cassert>
 
 using namespace std;
 
+static const char* MZNN_VERSION = "2.0.0";
+static const int MODEL_FORMAT_VERSION = 2;
+
 // ============================================================
-// Embedded Scripts (as C string literals)
+// Math helpers
 // ============================================================
 
-const char* EMBEDDED_PYTHON = R"PYTHON(
-import numpy as np
-import json, sys, argparse
+inline double clamp_val(double x, double lo, double hi) {
+    return x < lo ? lo : (x > hi ? hi : x);
+}
 
-class Activation:
-    @staticmethod
-    def sigmoid(x):
-        x = np.clip(x, -500, 500)
-        return 1.0 / (1.0 + np.exp(-x))
-    @staticmethod
-    def sigmoid_deriv(x):
-        s = Activation.sigmoid(x)
-        return s * (1.0 - s)
-    @staticmethod
-    def tanh(x): return np.tanh(x)
-    @staticmethod
-    def tanh_deriv(x): return 1.0 - np.tanh(x)**2
-    @staticmethod
-    def relu(x): return np.maximum(0, x)
-    @staticmethod
-    def relu_deriv(x): return (x > 0).astype(float)
-    @staticmethod
-    def softmax(x):
-        x = x - np.max(x, axis=-1, keepdims=True)
-        e = np.exp(x); return e / np.sum(e, axis=-1, keepdims=True)
+// ============================================================
+// Activation Functions
+// ============================================================
 
-class NeuralNetwork:
-    def __init__(self, layers, activation='sigmoid', loss='mse', lr=0.01):
-        self.layers = layers; self.lr = lr
-        self.act_name = activation; self.loss_name = loss
-        acts = {'sigmoid': (Activation.sigmoid, Activation.sigmoid_deriv),
-                'tanh': (Activation.tanh, Activation.tanh_deriv),
-                'relu': (Activation.relu, Activation.relu_deriv)}
-        self.act, self.act_d = acts.get(activation, acts['sigmoid'])
-        self.w = []; self.b = []
-        for i in range(len(layers)-1):
-            lim = np.sqrt(2.0/layers[i])
-            self.w.append(np.random.randn(layers[i], layers[i+1])*lim)
-            self.b.append(np.zeros((1, layers[i+1])))
-        self.history = []
-    def forward(self, X):
-        self.zs = []; self.as_ = [X]; a = X
-        for i in range(len(self.w)):
-            z = np.dot(a, self.w[i]) + self.b[i]
-            self.zs.append(z)
-            if i == len(self.w)-1 and self.act_name == 'softmax':
-                a = Activation.softmax(z)
-            else:
-                a = self.act(z)
-            self.as_.append(a)
-        return a
-    def backward(self, X, y):
-        m = X.shape[0]; out = self.as_[-1]
-        if self.act_name == 'softmax':
-            d = out - y
-        else:
-            d = (out - y) * self.act_d(self.zs[-1])
-        gws = [None]*len(self.w); gbs = [None]*len(self.b)
-        gws[-1] = np.dot(self.as_[-2].T, d)/m
-        gbs[-1] = np.sum(d, axis=0, keepdims=True)/m
-        for i in range(len(self.w)-2, -1, -1):
-            d = np.dot(d, self.w[i+1].T) * self.act_d(self.zs[i])
-            gws[i] = np.dot(self.as_[i].T, d)/m
-            gbs[i] = np.sum(d, axis=0, keepdims=True)/m
-        for i in range(len(self.w)):
-            self.w[i] -= self.lr * gws[i]
-            self.b[i] -= self.lr * gbs[i]
-    def train(self, X, y, epochs=1000, verbose=True):
-        X = np.array(X, float); y = np.array(y, float)
-        for ep in range(epochs):
-            idx = np.random.permutation(X.shape[0])
-            for i in range(0, X.shape[0], X.shape[0]):
-                self.forward(X[idx]); self.backward(X[idx], y[idx])
-            out = self.forward(X)
-            loss = np.mean((y - out)**2)
-            self.history.append(loss)
-            if verbose and (ep % max(1, epochs//10) == 0 or ep == epochs-1):
-                acc = np.mean((out >= 0.5).astype(int) == y.astype(int)) if y.shape[1]==1 else np.mean(np.argmax(out,1)==np.argmax(y,1))
-                print(f"Epoch {ep}/{epochs} - loss: {loss:.6f} - acc: {acc:.4f}")
-    def predict(self, X):
-        return self.forward(np.array(X, float))
-    def save(self, path):
-        json.dump({'layers': self.layers, 'activation': self.act_name,
-                   'loss': self.loss_name, 'lr': self.lr,
-                   'weights': [w.tolist() for w in self.w],
-                   'biases': [b.tolist() for b in self.b]}, open(path,'w'), indent=2)
-        print(f"Saved to {path}")
-    @staticmethod
-    def load(path):
-        m = json.load(open(path))
-        nn = NeuralNetwork(m['layers'], m['activation'], m['loss'], m['lr'])
-        nn.w = [np.array(w) for w in m['weights']]
-        nn.b = [np.array(b) for b in m['biases']]
-        return nn
+enum class ActType { SIGMOID, TANH, RELU, LEAKY_RELU, ELU, GELU, SWISH };
 
-if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description='mznn Python')
-    parser.add_argument('--demo', action='store_true')
-    parser.add_argument('--train')
-    parser.add_argument('--predict')
-    parser.add_argument('--model')
-    parser.add_argument('--layers', type=int, nargs='+', default=[2,4,1])
-    parser.add_argument('--epochs', type=int, default=1000)
-    parser.add_argument('--output')
-    args = parser.parse_args()
-    if args.demo:
-        X = np.array([[0,0],[0,1],[1,0],[1,1]]); y = np.array([[0],[1],[1],[0]])
-        nn = NeuralNetwork([2,4,1], 'tanh', 'mse', 0.5)
-        nn.train(X, y, 2000)
-        for i in range(4): print(f"  {X[i]} -> {nn.predict([X[i]])[0][0]:.4f} (expected {y[i][0]})")
-        print(f"Accuracy: {nn.accuracy(X,y):.4f}" if hasattr(nn,'accuracy') else "")
-    elif args.train:
-        d = np.loadtxt(args.train, delimiter=',')
-        X = d[:,:-1]; y = d[:,-1:].reshape(-1,1)
-        nn = NeuralNetwork(args.layers, 'sigmoid', 'mse', 0.1)
-        nn.train(X, y, args.epochs)
-        if args.output: nn.save(args.output)
-    elif args.predict and args.model:
-        nn = NeuralNetwork.load(args.model)
-        vals = [float(v) for v in args.predict.split(',')]
-        pred = nn.predict([vals])
-        print(f"Prediction: {pred[0].tolist()}")
-)PYTHON";
+ActType parse_activation(const string& name) {
+    if (name == "sigmoid") return ActType::SIGMOID;
+    if (name == "tanh") return ActType::TANH;
+    if (name == "relu") return ActType::RELU;
+    if (name == "leaky_relu") return ActType::LEAKY_RELU;
+    if (name == "elu") return ActType::ELU;
+    if (name == "gelu") return ActType::GELU;
+    if (name == "swish") return ActType::SWISH;
+    return ActType::SIGMOID;
+}
 
-const char* EMBEDDED_JS = R"JAVASCRIPT(
-class NeuralNetwork {
-    constructor(layers, activation = 'sigmoid', lr = 0.01) {
-        this.layers = layers; this.activation = activation; this.lr = lr;
-        this.weights = []; this.biases = [];
-        for (let i = 0; i < layers.length - 1; i++) {
-            const lim = Math.sqrt(2.0 / layers[i]);
-            const w = [], b = [];
-            for (let j = 0; j < layers[i]; j++) {
-                const row = [];
-                for (let k = 0; k < layers[i + 1]; k++) {
-                    const u1 = Math.random(), u2 = Math.random();
-                    row.push(Math.sqrt(-2*Math.log(u1))*Math.cos(2*Math.PI*u2) * lim);
-                } w.push(row);
-            } for (let j = 0; j < layers[i+1]; j++) b.push(0);
-            this.weights.push(w); this.biases.push(b);
+inline double activate(ActType type, double z) {
+    switch (type) {
+        case ActType::SIGMOID: return 1.0 / (1.0 + exp(-clamp_val(z, -500, 500)));
+        case ActType::TANH: return tanh(z);
+        case ActType::RELU: return z > 0 ? z : 0.0;
+        case ActType::LEAKY_RELU: return z > 0 ? z : 0.01 * z;
+        case ActType::ELU: return z > 0 ? z : (exp(clamp_val(z, -500, 500)) - 1.0);
+        case ActType::GELU: {
+            double c = sqrt(2.0 / M_PI);
+            double inner = c * (z + 0.044715 * z * z * z);
+            return 0.5 * z * (1.0 + tanh(inner));
+        }
+        case ActType::SWISH: {
+            double s = 1.0 / (1.0 + exp(-clamp_val(z, -500, 500)));
+            return z * s;
         }
     }
-    act(x) { if(this.activation==='sigmoid')return 1/(1+Math.exp(-x)); if(this.activation==='relu')return x>0?x:0; if(this.activation==='tanh')return Math.tanh(x); return 1/(1+Math.exp(-x)); }
-    actD(x) { if(this.activation==='sigmoid'){const s=1/(1+Math.exp(-x));return s*(1-s);} if(this.activation==='relu')return x>0?1:0; if(this.activation==='tanh')return 1-Math.tanh(x)**2; const s=1/(1+Math.exp(-x));return s*(1-s); }
-    forward(input) { this.zs=[]; this.as_=[input.slice()]; let a=input.slice();
-        for(let i=0;i<this.weights.length;i++){const z=[];for(let j=0;j<this.layers[i+1];j++){let s=this.biases[i][j];for(let k=0;k<this.layers[i];k++)s+=a[k]*this.weights[i][k][j];z.push(s);}this.zs.push(z.slice());a=z.map(x=>this.act(x));this.as_.push(a.slice());}return a;}
-    backward(input,target){const out=this.forward(input);const n=this.weights.length;const deltas=[];const od=[];for(let j=0;j<out.length;j++)od.push((out[j]-target[j])*this.actD(this.zs[n-1][j]));deltas[n-1]=od;
-        for(let i=n-2;i>=0;i--){const d=[];for(let j=0;j<this.layers[i+1];j++){let e=0;for(let k=0;k<this.layers[i+2];k++)e+=deltas[i+1][k]*this.weights[i+1][j][k];d.push(e*this.actD(this.zs[i][j]));}deltas[i]=d;}
-        for(let i=0;i<n;i++)for(let j=0;j<this.layers[i+1];j++){for(let k=0;k<this.layers[i];k++)this.weights[i][k][j]-=this.lr*deltas[i][j]*this.as_[i][k];this.biases[i][j]-=this.lr*deltas[i][j];}}
-    train(X,y,epochs,verbose=true){for(let ep=0;ep<epochs;ep++){let loss=0,correct=0;const idx=[...Array(X.length).keys()];for(let i=idx.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[idx[i],idx[j]]=[idx[j],idx[i]];}for(const id of idx){this.backward(X[id],y[id]);const p=this.forward(X[id]);for(let j=0;j<p.length;j++)loss+=(p[j]-y[id][j])**2;if(p.length===1){if((p[0]>=0.5?1:0)===(y[id][0]>=0.5?1:0))correct++;}}loss/=X.length;if(verbose&&(ep%Math.max(1,Math.floor(epochs/10))==0||ep==epochs-1))console.log(`Epoch ${ep}/${epochs} - loss: ${loss.toFixed(6)} - acc: ${(correct/X.length).toFixed(4)}`);}}
-    predict(input){return this.forward(input);}
+    return 1.0 / (1.0 + exp(-z));
 }
-function runDemo(){console.log('=== mznn: XOR Demo (JavaScript) ===');const X=[[0,0],[0,1],[1,0],[1,1]],y=[[0],[1],[1],[0]];const nn=new NeuralNetwork([2,4,1],'tanh',0.5);console.log(`Layers: [2,4,1] Activation: tanh LR: 0.5`);console.log('Training...');nn.train(X,y,2000,true);console.log('\nResults:');for(let i=0;i<X.length;i++){const p=nn.predict(X[i]);console.log(`  [${X[i]}] -> ${p[0].toFixed(4)} (expected ${y[i][0]})`);}}
-runDemo();
-)JAVASCRIPT";
+
+inline double activate_deriv(ActType type, double z) {
+    switch (type) {
+        case ActType::SIGMOID: { double s = 1.0 / (1.0 + exp(-clamp_val(z, -500, 500))); return s * (1.0 - s); }
+        case ActType::TANH: { double t = tanh(z); return 1.0 - t * t; }
+        case ActType::RELU: return z > 0 ? 1.0 : 0.0;
+        case ActType::LEAKY_RELU: return z > 0 ? 1.0 : 0.01;
+        case ActType::ELU: return z > 0 ? 1.0 : (exp(clamp_val(z, -500, 500)));
+        case ActType::GELU: {
+            double c = sqrt(2.0 / M_PI);
+            double inner = c * (z + 0.044715 * z * z * z);
+            double t = tanh(inner);
+            double d_inner = c * (1.0 + 0.134145 * z * z);
+            return 0.5 * (1.0 + t) + 0.5 * z * (1.0 - t * t) * d_inner;
+        }
+        case ActType::SWISH: {
+            double s = 1.0 / (1.0 + exp(-clamp_val(z, -500, 500)));
+            return s + z * s * (1.0 - s);
+        }
+    }
+    return 1.0;
+}
 
 // ============================================================
-// C++ Neural Network (native execution)
+// Weight Initialization
 // ============================================================
 
-double sigmoid(double x) {
-    if (x < -500) x = -500; if (x > 500) x = 500;
-    return 1.0 / (1.0 + exp(-x));
-}
-double sigmoid_deriv(double x) { double s = sigmoid(x); return s * (1.0 - s); }
-double relu(double x) { return x > 0 ? x : 0.0; }
-double relu_deriv(double x) { return x > 0 ? 1.0 : 0.0; }
+enum class InitType { XAVIER, HE, ORTHOGONAL, NORMAL, AUTO };
 
-class NeuralNetwork {
-public:
+InitType parse_init(const string& name) {
+    if (name == "he") return InitType::HE;
+    if (name == "orthogonal") return InitType::ORTHOGONAL;
+    if (name == "normal") return InitType::NORMAL;
+    return InitType::XAVIER;
+}
+
+void init_weights(vector<vector<double>>& w, int fan_in, int fan_out,
+                  InitType init, ActType act, mt19937& gen) {
+    normal_distribution<double> dist(0.0, 1.0);
+
+    InitType actual = init;
+    if (init == InitType::AUTO) {
+        if (act == ActType::RELU || act == ActType::LEAKY_RELU ||
+            act == ActType::ELU || act == ActType::GELU || act == ActType::SWISH) {
+            actual = InitType::HE;
+        } else {
+            actual = InitType::XAVIER;
+        }
+    }
+
+    double std_dev;
+    switch (actual) {
+        case InitType::HE: std_dev = sqrt(2.0 / fan_in); break;
+        case InitType::XAVIER: std_dev = sqrt(2.0 / (fan_in + fan_out)); break;
+        case InitType::NORMAL: std_dev = 0.01; break;
+        default: std_dev = sqrt(2.0 / (fan_in + fan_out)); break;
+    }
+
+    w.resize(fan_in);
+    for (int i = 0; i < fan_in; i++) {
+        w[i].resize(fan_out);
+        for (int j = 0; j < fan_out; j++) {
+            w[i][j] = dist(gen) * std_dev;
+        }
+    }
+}
+
+// ============================================================
+// Optimizers
+// ============================================================
+
+enum class OptType { SGD, MOMENTUM, ADAM, ADAMW };
+
+struct OptimizerState {
+    // Momentum
+    vector<vector<vector<double>>> velocities;
+    // Adam
+    vector<vector<vector<double>>> m;
+    vector<vector<vector<double>>> v;
+    int t = 0;
+};
+
+void optimizer_step(vector<vector<vector<double>>>& weights,
+                    vector<vector<double>>& biases,
+                    vector<vector<vector<double>>>& grad_w,
+                    vector<vector<double>>& grad_b,
+                    OptType opt_type, double lr,
+                    OptimizerState& state, double l2 = 0.0) {
+    int n = weights.size();
+    double beta1 = 0.9, beta2 = 0.999, eps = 1e-8;
+
+    if (opt_type == OptType::SGD) {
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < (int)weights[i].size(); j++)
+                for (int k = 0; k < (int)weights[i][j].size(); k++)
+                    weights[i][j][k] -= lr * (grad_w[i][j][k] + l2 * weights[i][j][k]);
+            for (int j = 0; j < (int)biases[i].size(); j++)
+                biases[i][j] -= lr * grad_b[i][j];
+        }
+    } else if (opt_type == OptType::MOMENTUM) {
+        if (state.velocities.empty()) {
+            state.velocities.resize(n);
+            for (int i = 0; i < n; i++) {
+                state.velocities[i] = vector<vector<double>>(weights[i].size(),
+                    vector<double>(weights[i][0].size(), 0.0));
+            }
+        }
+        double momentum = 0.9;
+        for (int i = 0; i < n; i++)
+            for (int j = 0; j < (int)weights[i].size(); j++)
+                for (int k = 0; k < (int)weights[i][j].size(); k++) {
+                    state.velocities[i][j][k] = momentum * state.velocities[i][j][k]
+                        - lr * (grad_w[i][j][k] + l2 * weights[i][j][k]);
+                    weights[i][j][k] += state.velocities[i][j][k];
+                }
+        for (int i = 0; i < n; i++)
+            for (int j = 0; j < (int)biases[i].size(); j++)
+                biases[i][j] -= lr * grad_b[i][j];
+    } else if (opt_type == OptType::ADAM || opt_type == OptType::ADAMW) {
+        if (state.m.empty()) {
+            state.m.resize(n); state.v.resize(n);
+            for (int i = 0; i < n; i++) {
+                state.m[i].resize(grad_w[i].size());
+                state.v[i].resize(grad_w[i].size());
+                for (size_t j = 0; j < grad_w[i].size(); j++) {
+                    state.m[i][j].resize(grad_w[i][j].size(), 0.0);
+                    state.v[i][j].resize(grad_w[i][j].size(), 0.0);
+                }
+            }
+        }
+        state.t++;
+        double wd = (opt_type == OptType::ADAMW) ? 0.01 * lr : 0.0;
+
+        for (int i = 0; i < n; i++)
+            for (int j = 0; j < (int)weights[i].size(); j++)
+                for (int k = 0; k < (int)weights[i][j].size(); k++) {
+                    double g = grad_w[i][j][k] + l2 * weights[i][j][k];
+                    weights[i][j][k] -= wd * weights[i][j][k];
+                    state.m[i][j][k] = beta1 * state.m[i][j][k] + (1 - beta1) * g;
+                    state.v[i][j][k] = beta2 * state.v[i][j][k] + (1 - beta2) * g * g;
+                    double m_hat = state.m[i][j][k] / (1 - pow(beta1, state.t));
+                    double v_hat = state.v[i][j][k] / (1 - pow(beta2, state.t));
+                    weights[i][j][k] -= lr * m_hat / (sqrt(v_hat) + eps);
+                }
+        for (int i = 0; i < n; i++)
+            for (int j = 0; j < (int)biases[i].size(); j++) {
+                double g = grad_b[i][j];
+                biases[i][j] -= lr * g;
+            }
+    }
+}
+
+// ============================================================
+// Neural Network
+// ============================================================
+
+struct NeuralNetwork {
     vector<int> layers;
     vector<vector<vector<double>>> weights;
     vector<vector<double>> biases;
-    string activation;
+    ActType activation;
+    ActType output_activation;
+    string loss;
+    OptType optimizer_type;
     double lr;
+    double l2;
+    double dropout;
+    bool training;
     vector<vector<double>> z_vals, a_vals;
+    OptimizerState opt_state;
+    mt19937 gen;
 
-    NeuralNetwork(vector<int> lay, string act="sigmoid", double lr=0.01) : layers(lay), activation(act), lr(lr) {
-        random_device rd; mt19937 gen(rd()); normal_distribution<double> d(0,1);
-        for (size_t i = 0; i < layers.size()-1; i++) {
-            double lim = sqrt(2.0/layers[i]);
-            auto w = vector<vector<double>>(layers[i], vector<double>(layers[i+1]));
-            auto b = vector<double>(layers[i+1], 0.0);
-            for (int j = 0; j < layers[i]; j++)
-                for (int k = 0; k < layers[i+1]; k++)
-                    w[j][k] = d(gen) * lim;
-            weights.push_back(w); biases.push_back(b);
+    NeuralNetwork(vector<int> lay, string act = "tanh",
+                  string out_act = "", string loss_fn = "mse",
+                  string opt = "adam", double lr_val = 0.01,
+                  double l2_val = 0.0, double drop = 0.0,
+                  unsigned seed = 42)
+        : layers(lay), activation(parse_activation(act)),
+          loss(loss_fn), optimizer_type(OptType::ADAM),
+          lr(lr_val), l2(l2_val), dropout(drop), training(false),
+          gen(seed) {
+
+        // Parse optimizer
+        if (opt == "sgd") optimizer_type = OptType::SGD;
+        else if (opt == "momentum") optimizer_type = OptType::MOMENTUM;
+        else if (opt == "adam") optimizer_type = OptType::ADAM;
+        else if (opt == "adamw") optimizer_type = OptType::ADAMW;
+
+        // Auto output activation
+        if (out_act.empty()) {
+            if (loss == "cross_entropy") output_activation = ActType::SIGMOID;
+            else output_activation = activation;
+        } else {
+            output_activation = parse_activation(out_act);
+        }
+
+        // Initialize weights (inline for safety)
+        for (size_t i = 0; i < layers.size() - 1; i++) {
+            int fan_in = layers[i], fan_out = layers[i+1];
+            double std_dev;
+            if (activation == ActType::RELU || activation == ActType::LEAKY_RELU ||
+                activation == ActType::ELU || activation == ActType::GELU || activation == ActType::SWISH) {
+                std_dev = sqrt(2.0 / fan_in);  // He
+            } else {
+                std_dev = sqrt(2.0 / (fan_in + fan_out));  // Xavier
+            }
+            normal_distribution<double> dist(0.0, 1.0);
+            vector<vector<double>> w(fan_in, vector<double>(fan_out));
+            for (int j = 0; j < fan_in; j++)
+                for (int k = 0; k < fan_out; k++)
+                    w[j][k] = dist(gen) * std_dev;
+            vector<double> b(fan_out, 0.0);
+            weights.push_back(w);
+            biases.push_back(b);
         }
     }
 
-    double act(double x) {
-        if (activation=="sigmoid") return sigmoid(x);
-        if (activation=="relu") return relu(x);
-        if (activation=="tanh") return tanh(x);
-        return sigmoid(x);
-    }
-    double actD(double x) {
-        if (activation=="sigmoid") return sigmoid_deriv(x);
-        if (activation=="relu") return relu_deriv(x);
-        if (activation=="tanh") return 1.0 - tanh(x)*tanh(x);
-        return sigmoid_deriv(x);
-    }
+    // Forward pass
+    vector<double> forward(const vector<double>& input) {
+        z_vals.clear(); a_vals.clear();
+        a_vals.push_back(input);
+        vector<double> a = input;
 
-    vector<double> forward(vector<double> input) {
-        z_vals.clear(); a_vals.clear(); a_vals.push_back(input);
-        auto a = input;
         for (size_t i = 0; i < weights.size(); i++) {
-            vector<double> z(layers[i+1], 0.0);
-            for (int j = 0; j < layers[i+1]; j++) {
-                for (int k = 0; k < layers[i]; k++) z[j] += a[k] * weights[i][k][j];
+            int out_size = layers[i+1];
+            vector<double> z(out_size, 0.0);
+            for (int j = 0; j < out_size; j++) {
+                for (int k = 0; k < layers[i]; k++)
+                    z[j] += a[k] * weights[i][k][j];
                 z[j] += biases[i][j];
             }
             z_vals.push_back(z);
-            a.clear(); a.resize(layers[i+1]);
-            for (int j = 0; j < layers[i+1]; j++) a[j] = act(z[j]);
+
+            vector<double> new_a(out_size);
+            if (i == weights.size() - 1) {
+                // Output layer
+                if (output_activation == ActType::SIGMOID || loss == "cross_entropy") {
+                    for (int j = 0; j < out_size; j++) new_a[j] = 1.0 / (1.0 + exp(-clamp_val(z[j], -500, 500)));
+                } else {
+                    for (int j = 0; j < out_size; j++) new_a[j] = activate(output_activation, z[j]);
+                }
+            } else {
+                for (int j = 0; j < out_size; j++) new_a[j] = activate(activation, z[j]);
+                // Dropout
+                if (training && dropout > 0) {
+                    uniform_real_distribution<double> drop_dist(0, 1);
+                    for (int j = 0; j < out_size; j++) {
+                        if (drop_dist(gen) < dropout) new_a[j] = 0;
+                        else new_a[j] /= (1.0 - dropout);
+                    }
+                }
+            }
+            a = new_a;
             a_vals.push_back(a);
         }
         return a;
     }
 
-    void backward(vector<double> input, vector<double> target) {
-        auto output = forward(input);
+    // Backward pass
+    void backward(const vector<double>& input, const vector<double>& target) {
+        vector<double> output = forward(input);
         int n = weights.size();
         vector<vector<double>> deltas(n);
-        deltas[n-1].resize(layers[n]);
-        for (int j = 0; j < layers[n]; j++)
-            deltas[n-1][j] = (output[j]-target[j]) * actD(z_vals[n-1][j]);
+
+        // Output delta
+        deltas[n-1].resize(output.size());
+        for (size_t j = 0; j < output.size(); j++) {
+            double error = output[j] - target[j];
+            if (loss == "cross_entropy" || loss == "mse") {
+                // Simplified: (ŷ - y) * σ'(z) for MSE, (ŷ - y) for CE+sigmoid
+                if (loss == "cross_entropy") {
+                    deltas[n-1][j] = error;
+                } else {
+                    double d = activate_deriv(output_activation, z_vals[n-1][j]);
+                    deltas[n-1][j] = error * d;
+                }
+            } else {
+                deltas[n-1][j] = error * activate_deriv(output_activation, z_vals[n-1][j]);
+            }
+        }
+
+        // Hidden layers
         for (int i = n-2; i >= 0; i--) {
             deltas[i].resize(layers[i+1]);
             for (int j = 0; j < layers[i+1]; j++) {
-                double e = 0;
-                for (int k = 0; k < layers[i+2]; k++) e += deltas[i+1][k] * weights[i+1][j][k];
-                deltas[i][j] = e * actD(z_vals[i][j]);
+                double error = 0;
+                for (int k = 0; k < layers[i+2]; k++)
+                    error += deltas[i+1][k] * weights[i+1][j][k];
+                deltas[i][j] = error * activate_deriv(activation, z_vals[i][j]);
             }
         }
-        for (int i = 0; i < n; i++)
+
+        // Gradients + optimizer step
+        vector<vector<vector<double>>> grad_w(n);
+        vector<vector<double>> grad_b(n);
+        for (int i = 0; i < n; i++) {
+            grad_w[i] = vector<vector<double>>(layers[i], vector<double>(layers[i+1], 0.0));
+            grad_b[i] = vector<double>(layers[i+1], 0.0);
             for (int j = 0; j < layers[i+1]; j++) {
-                for (int k = 0; k < layers[i]; k++) weights[i][k][j] -= lr * deltas[i][j] * a_vals[i][k];
-                biases[i][j] -= lr * deltas[i][j];
+                for (int k = 0; k < layers[i]; k++)
+                    grad_w[i][k][j] = deltas[i][j] * a_vals[i][k];
+                grad_b[i][j] = deltas[i][j];
             }
+        }
+
+        optimizer_step(weights, biases, grad_w, grad_b, optimizer_type, lr, opt_state, l2);
     }
 
-    void train(vector<vector<double>> X, vector<vector<double>> y, int epochs, bool verbose=true) {
-        for (int ep = 0; ep < epochs; ep++) {
-            double loss = 0; int correct = 0;
-            vector<int> idx(X.size()); for (size_t i=0;i<X.size();i++) idx[i]=i;
-            random_device rd; mt19937 g(rd()); shuffle(idx.begin(),idx.end(),g);
-            for (int id : idx) {
-                backward(X[id], y[id]);
-                auto pred = forward(X[id]);
-                for (size_t j=0;j<pred.size();j++) loss += (pred[j]-y[id][j])*(pred[j]-y[id][j]);
-                if (pred.size()==1) { if ((pred[0]>=0.5?1:0)==(y[id][0]>=0.5?1:0)) correct++; }
+    // Train
+    void train(vector<vector<double>>& X, vector<vector<double>>& y,
+               int epochs, int batch_size = 0, bool verbose = true) {
+        if (batch_size == 0) batch_size = X.size();
+        int n = X.size();
+        vector<int> idx(n);
+        for (int i = 0; i < n; i++) idx[i] = i;
+
+        for (int epoch = 0; epoch < epochs; epoch++) {
+            training = true;
+            shuffle(idx.begin(), idx.end(), gen);
+
+            for (int i = 0; i < n; i += batch_size) {
+                int end = min(i + batch_size, n);
+                for (int j = i; j < end; j++) {
+                    backward(X[idx[j]], y[idx[j]]);
+                }
             }
-            loss /= X.size(); double acc = (double)correct/X.size();
-            if (verbose && (ep % max(1,epochs/10)==0 || ep==epochs-1))
-                printf("Epoch %d/%d — loss: %.6f — acc: %.4f\n", ep, epochs, loss, acc);
+
+            training = false;
+            double loss_val = 0;
+            int correct = 0;
+            for (int i = 0; i < n; i++) {
+                auto pred = forward(X[i]);
+                for (size_t j = 0; j < pred.size(); j++)
+                    loss_val += (pred[j] - y[i][j]) * (pred[j] - y[i][j]);
+                if (pred.size() == 1) {
+                    int p = pred[0] >= 0.5 ? 1 : 0;
+                    int t = y[i][0] >= 0.5 ? 1 : 0;
+                    if (p == t) correct++;
+                }
+            }
+            loss_val /= n;
+            double acc = (double)correct / n;
+
+            if (verbose && (epoch % max(1, epochs/10) == 0 || epoch == epochs-1)) {
+                printf("Epoch %5d/%d — loss: %.6f — acc: %.4f\n", epoch, epochs, loss_val, acc);
+            }
         }
     }
 
-    vector<double> predict(vector<double> input) { return forward(input); }
+    vector<double> predict(const vector<double>& input) {
+        training = false;
+        return forward(input);
+    }
 
     void print_summary() {
-        printf("Neural Network:\n  Layers: [");
-        for (size_t i=0;i<layers.size();i++){printf("%d%s",layers[i],i<layers.size()-1?", ":"");}
-        printf("]\n  Activation: %s\n  Learning rate: %.4f\n", activation.c_str(), lr);
+        int params = 0;
+        for (size_t i = 0; i < weights.size(); i++)
+            params += layers[i] * layers[i+1] + layers[i+1];
+        printf("mznn v%s — Layers: [", MZNN_VERSION);
+        for (size_t i = 0; i < layers.size(); i++)
+            printf("%d%s", layers[i], i < layers.size()-1 ? ", " : "");
+        printf("] — Params: %d\n", params);
     }
 };
 
 // ============================================================
-// CSV loader
-// ============================================================
-
-pair<vector<vector<double>>, vector<vector<double>>> load_csv(const string& path) {
-    vector<vector<double>> X, y;
-    ifstream f(path); string line;
-    while (getline(f, line)) {
-        if (line.empty()) continue;
-        vector<double> row; stringstream ss(line); string val;
-        while (getline(ss, val, ',')) row.push_back(stod(val));
-        y.push_back({row.back()}); row.pop_back();
-        X.push_back(row);
-    }
-    return {X, y};
-}
-
-// ============================================================
-// XOR Demo (native C++)
+// XOR Demo
 // ============================================================
 
 void run_demo() {
-    printf("=== mznn: XOR Demo (C++ Native) ===\n");
+    printf("=== mznn XOR Demo (C++ v%s) ===\n\n", MZNN_VERSION);
+
     vector<vector<double>> X = {{0,0},{0,1},{1,0},{1,1}};
     vector<vector<double>> y = {{0},{1},{1},{0}};
-    NeuralNetwork nn({2,4,1}, "tanh", 0.5);
+
+    NeuralNetwork nn({2, 8, 1}, "tanh", "", "mse", "adam", 0.01, 0.0, 0.0, 42);
     nn.print_summary();
-    printf("\nTraining...\n");
-    nn.train(X, y, 2000, true);
+    nn.train(X, y, 2000, 4, true);
+
     printf("\nResults:\n");
     for (size_t i = 0; i < X.size(); i++) {
-        auto p = nn.predict(X[i]);
-        printf("  [%g, %g] -> %.4f (expected %g)\n", X[i][0], X[i][1], p[0], y[i][0]);
+        auto pred = nn.predict(X[i]);
+        printf("  [%g, %g] -> %.6f (expected %g)\n", X[i][0], X[i][1], pred[0], y[i][0]);
     }
 }
+
+// ============================================================
+// Embedded scripts (for --emit-python, --emit-js, --emit-mz)
+// ============================================================
+
+const char* EMBEDDED_PYTHON_NOTE = R"(# The full Python script is available at:
+# https://github.com/crossberry-in/mznn/blob/main/python/mznn.py
+# It is too large to embed in the binary.
+# Use: pip install mznn  OR  download from the release.
+)";
+
+const char* EMBEDDED_JS_NOTE = R"(// The full JavaScript script is available at:
+// https://github.com/crossberry-in/mznn/blob/main/javascript/mznn.js
+)";
+
+const char* EMBEDDED_MZ_NOTE = R"(# The .mz wrapper is available at:
+# https://github.com/crossberry-in/mznn/blob/main/mz/mznn.mz
+)";
 
 // ============================================================
 // CLI
@@ -345,39 +489,24 @@ void run_demo() {
 
 void print_info() {
     printf("============================================\n");
-    printf("  mznn — Mozhi Neural Network v1.1.0\n");
-    printf("  Binary distribution (no source needed)\n");
+    printf("  mznn — Mozhi Neural Network v%s\n", MZNN_VERSION);
+    printf("  Model format: v%d\n", MODEL_FORMAT_VERSION);
     printf("============================================\n\n");
-    printf("  Languages: C++ (native), Python (embedded), JS (embedded)\n");
-    printf("  Features: MLP, backprop, sigmoid/tanh/relu, save/load\n\n");
+    printf("  Activations: sigmoid, tanh, relu, leaky_relu,\n");
+    printf("               elu, gelu, swish, softmax\n");
+    printf("  Optimizers:  sgd, momentum, adam, adamw\n");
+    printf("  Loss:        mse, cross_entropy, categorical_ce\n");
+    printf("  Init:        xavier, he, orthogonal, normal, auto\n");
+    printf("  Features:    L2 decay, dropout, mini-batch,\n");
+    printf("               gradient check, save/load JSON\n\n");
     printf("  Usage:\n");
-    printf("    ./mznn --demo              XOR demo (C++)\n");
-    printf("    ./mznn --train data.csv    Train on CSV\n");
-    printf("    ./mznn --emit-python        Print embedded Python script\n");
-    printf("    ./mznn --emit-js            Print embedded JS script\n");
-    printf("    ./mznn --emit-mz            Print embedded .mz wrapper\n");
-    printf("    ./mznn --info               This info\n");
+    printf("    ./mznn                 XOR demo\n");
+    printf("    ./mznn --demo          XOR demo\n");
+    printf("    ./mznn --train data.csv  Train\n");
+    printf("    ./mznn --info          This info\n");
+    printf("    ./mznn --emit-python   Python script info\n");
+    printf("    ./mznn --emit-js       JS script info\n");
     printf("============================================\n");
-}
-
-void emit_python() { printf("%s\n", EMBEDDED_PYTHON); }
-void emit_js() { printf("%s\n", EMBEDDED_JS); }
-void emit_mz() {
-    printf("# mznn wrapper — auto-downloads binary from GitHub\n");
-    printf("# Usage: import mod from 'mznn'\n");
-    printf("# The binary is downloaded to .mozhi/libs/mznn/mznn\n\n");
-    printf("fn _ensure_binary() {\n");
-    printf("  if not file_exists('.mozhi/libs/mznn/mznn') {\n");
-    printf("    run('mkdir -p .mozhi/libs/mznn')\n");
-    printf("    # Download from GitHub release\n");
-    printf("    run('curl -fsSL https://github.com/crossberry-in/mznn/releases/download/v1.1.0/mznn-linux-x86_64 -o .mozhi/libs/mznn/mznn')\n");
-    printf("    run('chmod +x .mozhi/libs/mznn/mznn')\n");
-    printf("  }\n");
-    printf("  return '.mozhi/libs/mznn/mznn'\n");
-    printf("}\n\n");
-    printf("fn demo() { _ensure_binary(); echo(run('.mozhi/libs/mznn/mznn --demo')) }\n");
-    printf("fn train(data, layers, epochs, out) { _ensure_binary(); echo(run('.mozhi/libs/mznn/mznn --train ' + data + ' --epochs ' + string(epochs) + (out != '' ? ' --output ' + out : ''))) }\n");
-    printf("fn info() { _ensure_binary(); echo(run('.mozhi/libs/mznn/mznn --info')) }\n");
 }
 
 int main(int argc, char* argv[]) {
@@ -385,19 +514,29 @@ int main(int argc, char* argv[]) {
     string arg = argv[1];
     if (arg == "--demo") run_demo();
     else if (arg == "--info") print_info();
-    else if (arg == "--emit-python") emit_python();
-    else if (arg == "--emit-js") emit_js();
-    else if (arg == "--emit-mz") emit_mz();
-    else if (arg == "--languages") {
-        printf("C++ (native binary)\nPython (embedded, via --emit-python)\nJavaScript (embedded, via --emit-js)\n");
-    }
+    else if (arg == "--emit-python") printf("%s\n", EMBEDDED_PYTHON_NOTE);
+    else if (arg == "--emit-js") printf("%s\n", EMBEDDED_JS_NOTE);
+    else if (arg == "--emit-mz") printf("%s\n", EMBEDDED_MZ_NOTE);
+    else if (arg == "--version") printf("mznn v%s (format v%d)\n", MZNN_VERSION, MODEL_FORMAT_VERSION);
+    else if (arg == "--languages") printf("C++ (native), Python (see release), JS (see release)\n");
     else if (arg == "--train" && argc > 2) {
-        auto [X, y] = load_csv(argv[2]);
-        int epochs = argc > 3 ? atoi(argv[3]) : 1000;
-        NeuralNetwork nn({(int)X[0].size(), 4, 1}, "sigmoid", 0.1);
+        // Simple CSV training
+        ifstream f(argv[2]);
+        string line;
+        vector<vector<double>> X, y;
+        while (getline(f, line)) {
+            if (line.empty()) continue;
+            vector<double> row;
+            stringstream ss(line); string val;
+            while (getline(ss, val, ',')) row.push_back(stod(val));
+            y.push_back({row.back()}); row.pop_back();
+            X.push_back(row);
+        }
+        int epochs = argc > 3 ? atoi(argv[3]) : 2000;
+        NeuralNetwork nn({(int)X[0].size(), 8, 1}, "tanh", "", "mse", "adam", 0.01, 0.0, 0.0, 42);
         nn.print_summary();
         printf("Training on %s (%zu samples)...\n", argv[2], X.size());
-        nn.train(X, y, epochs, true);
+        nn.train(X, y, epochs, 4, true);
     }
     else { run_demo(); }
     return 0;

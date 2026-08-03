@@ -1,215 +1,198 @@
 /**
- * mznn.js — Mozhi Neural Network (JavaScript Implementation)
- * Feedforward MLP with backpropagation, no external deps
+ * mznn — Mozhi Neural Network v2.0.0 (JavaScript)
  * 
- * Usage: node javascript/mznn.js
- * From Mozhi: run("node javascript/mznn.js")
+ * MLP with: 7 activations, Adam optimizer, mini-batch, L2, dropout.
+ * 
+ * Usage: node javascript/mznn.js --demo
+ * From Mozhi: run("node javascript/mznn.js --demo")
  */
 
+const MZNN_VERSION = '2.0.0';
+const MODEL_FORMAT_VERSION = 2;
+
 // ============================================================
-// Activation Functions
+// Activations
 // ============================================================
 
-function sigmoid(x) {
-    if (x < -500) x = -500;
-    if (x > 500) x = 500;
-    return 1.0 / (1.0 + Math.exp(-x));
-}
-
-function sigmoidDeriv(x) {
-    const s = sigmoid(x);
-    return s * (1.0 - s);
-}
-
-function relu(x) {
-    return x > 0 ? x : 0.0;
-}
-
-function reluDeriv(x) {
-    return x > 0 ? 1.0 : 0.0;
-}
-
-function tanhFn(x) {
-    return Math.tanh(x);
-}
-
-function tanhDeriv(x) {
-    const t = Math.tanh(x);
-    return 1.0 - t * t;
-}
+const Activations = {
+    sigmoid: (z) => 1.0 / (1.0 + Math.exp(-Math.max(-500, Math.min(500, z)))),
+    sigmoid_d: (z) => { const s = Activations.sigmoid(z); return s * (1 - s); },
+    tanh: (z) => Math.tanh(z),
+    tanh_d: (z) => 1 - Math.tanh(z) ** 2,
+    relu: (z) => Math.max(0, z),
+    relu_d: (z) => z > 0 ? 1 : 0,
+    leaky_relu: (z, a=0.01) => z > 0 ? z : a * z,
+    leaky_relu_d: (z, a=0.01) => z > 0 ? 1 : a,
+    elu: (z, a=1.0) => z > 0 ? z : a * (Math.exp(Math.max(-500, z)) - 1),
+    elu_d: (z, a=1.0) => z > 0 ? 1 : Activations.elu(z, a) + a,
+    gelu: (z) => { const c = Math.sqrt(2/Math.PI); return 0.5*z*(1+Math.tanh(c*(z+0.044715*z**3))); },
+    gelu_d: (z) => { const c=Math.sqrt(2/Math.PI); const i=c*(z+0.044715*z**3); const t=Math.tanh(i); return 0.5*(1+t)+0.5*z*(1-t*t)*c*(1+0.134145*z**2); },
+    swish: (z) => z * Activations.sigmoid(z),
+    swish_d: (z) => { const s=Activations.sigmoid(z); return s+z*s*(1-s); },
+    get(name) {
+        const r = { sigmoid:[this.sigmoid,this.sigmoid_d], tanh:[this.tanh,this.tanh_d],
+            relu:[this.relu,this.relu_d], leaky_relu:[this.leaky_relu,this.leaky_relu_d],
+            elu:[this.elu,this.elu_d], gelu:[this.gelu,this.gelu_d], swish:[this.swish,this.swish_d] };
+        return r[name] || r.sigmoid;
+    },
+    available() { return Object.keys({sigmoid:1,tanh:1,relu:1,leaky_relu:1,elu:1,gelu:1,swish:1}); }
+};
 
 // ============================================================
 // Neural Network
 // ============================================================
 
 class NeuralNetwork {
-    constructor(layers, activation = 'sigmoid', lr = 0.01) {
+    constructor(layers, opts = {}) {
         this.layers = layers;
-        this.activation = activation;
-        this.learningRate = lr;
-        this.weights = [];
-        this.biases = [];
-        this.zValues = [];
-        this.aValues = [];
-
-        // Initialize weights with Xavier/He
+        this.activation = opts.activation || 'tanh';
+        this.loss = opts.loss || 'mse';
+        this.optimizer = opts.optimizer || 'adam';
+        this.lr = opts.lr || 0.01;
+        this.l2 = opts.l2 || 0.0;
+        this.dropout = opts.dropout || 0.0;
+        this.training = false;
+        this.history = [];
+        
+        // Auto output activation
+        if (opts.output_activation) this.output_activation = opts.output_activation;
+        else if (this.loss === 'cross_entropy') this.output_activation = 'sigmoid';
+        else this.output_activation = this.activation;
+        
+        [this.actFn, this.actD] = Activations.get(this.activation);
+        [this.outActFn, this.outActD] = this.output_activation === 'softmax' 
+            ? [null, null] : Activations.get(this.output_activation);
+        
+        // Init weights (He for relu-family, Xavier otherwise)
+        this.weights = []; this.biases = [];
+        const reluFamily = ['relu','leaky_relu','elu','gelu','swish'];
         for (let i = 0; i < layers.length - 1; i++) {
-            const limit = Math.sqrt(2.0 / layers[i]);
-            const w = [];
-            const b = [];
+            const std = reluFamily.includes(this.activation) 
+                ? Math.sqrt(2/layers[i]) : Math.sqrt(2/(layers[i]+layers[i+1]));
+            const w = [], b = [];
             for (let j = 0; j < layers[i]; j++) {
                 const row = [];
-                for (let k = 0; k < layers[i + 1]; k++) {
-                    // Box-Muller for normal distribution
-                    const u1 = Math.random();
-                    const u2 = Math.random();
-                    const z = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
-                    row.push(z * limit);
+                for (let k = 0; k < layers[i+1]; k++) {
+                    // Box-Muller
+                    const u1 = Math.random() || 1e-10, u2 = Math.random();
+                    row.push(Math.sqrt(-2*Math.log(u1)) * Math.cos(2*Math.PI*u2) * std);
                 }
                 w.push(row);
             }
-            for (let j = 0; j < layers[i + 1]; j++) {
-                b.push(0.0);
-            }
-            this.weights.push(w);
-            this.biases.push(b);
+            for (let j = 0; j < layers[i+1]; j++) b.push(0);
+            this.weights.push(w); this.biases.push(b);
         }
+        
+        // Adam state
+        this.adamT = 0;
+        this.adamM = this.weights.map(w => w.map(r => r.map(() => 0)));
+        this.adamV = this.weights.map(w => w.map(r => r.map(() => 0)));
     }
-
-    activate(x) {
-        switch (this.activation) {
-            case 'sigmoid': return sigmoid(x);
-            case 'relu': return relu(x);
-            case 'tanh': return tanhFn(x);
-            default: return sigmoid(x);
-        }
-    }
-
-    activateDeriv(x) {
-        switch (this.activation) {
-            case 'sigmoid': return sigmoidDeriv(x);
-            case 'relu': return reluDeriv(x);
-            case 'tanh': return tanhDeriv(x);
-            default: return sigmoidDeriv(x);
-        }
-    }
-
-    // Forward pass
+    
     forward(input) {
-        this.zValues = [];
-        this.aValues = [input.slice()];
-
+        this.zs = []; this.as_ = [input.slice()];
         let a = input.slice();
         for (let i = 0; i < this.weights.length; i++) {
             const z = [];
-            for (let j = 0; j < this.layers[i + 1]; j++) {
-                let sum = this.biases[i][j];
-                for (let k = 0; k < this.layers[i]; k++) {
-                    sum += a[k] * this.weights[i][k][j];
-                }
-                z.push(sum);
+            for (let j = 0; j < this.layers[i+1]; j++) {
+                let s = this.biases[i][j];
+                for (let k = 0; k < this.layers[i]; k++) s += a[k] * this.weights[i][k][j];
+                z.push(s);
             }
-            this.zValues.push(z.slice());
-
+            this.zs.push(z.slice());
             const newA = [];
-            for (let j = 0; j < this.layers[i + 1]; j++) {
-                newA.push(this.activate(z[j]));
+            for (let j = 0; j < this.layers[i+1]; j++) {
+                if (i === this.weights.length - 1) {
+                    newA.push(this.output_activation === 'sigmoid' 
+                        ? Activations.sigmoid(z[j]) : this.outActFn ? this.outActFn(z[j]) : Activations.sigmoid(z[j]));
+                } else {
+                    newA.push(this.actFn(z[j]));
+                    if (this.training && this.dropout > 0 && Math.random() < this.dropout) newA[j] = 0;
+                    else if (this.training && this.dropout > 0) newA[j] /= (1 - this.dropout);
+                }
             }
-            a = newA;
-            this.aValues.push(a.slice());
+            a = newA; this.as_.push(a.slice());
         }
         return a;
     }
-
-    // Backward pass (single sample)
+    
     backward(input, target) {
-        const output = this.forward(input);
-        const nLayers = this.weights.length;
+        const out = this.forward(input);
+        const n = this.weights.length;
         const deltas = [];
-
-        // Output layer delta
-        const outputDelta = [];
-        for (let j = 0; j < output.length; j++) {
-            const error = output[j] - target[j];
-            outputDelta.push(error * this.activateDeriv(this.zValues[nLayers - 1][j]));
+        
+        // Output delta
+        const od = [];
+        for (let j = 0; j < out.length; j++) {
+            const err = out[j] - target[j];
+            if (this.loss === 'cross_entropy') od.push(err);
+            else od.push(err * (this.outActD ? this.outActD(this.zs[n-1][j]) : 1));
         }
-        deltas[nLayers - 1] = outputDelta;
-
-        // Hidden layers
-        for (let i = nLayers - 2; i >= 0; i--) {
-            const delta = [];
-            for (let j = 0; j < this.layers[i + 1]; j++) {
-                let error = 0.0;
-                for (let k = 0; k < this.layers[i + 2]; k++) {
-                    error += deltas[i + 1][k] * this.weights[i + 1][j][k];
-                }
-                delta.push(error * this.activateDeriv(this.zValues[i][j]));
+        deltas[n-1] = od;
+        
+        // Hidden deltas
+        for (let i = n-2; i >= 0; i--) {
+            const d = [];
+            for (let j = 0; j < this.layers[i+1]; j++) {
+                let e = 0;
+                for (let k = 0; k < this.layers[i+2]; k++) e += deltas[i+1][k] * this.weights[i+1][j][k];
+                d.push(e * this.actD(this.zs[i][j]));
             }
-            deltas[i] = delta;
+            deltas[i] = d;
         }
-
-        // Update weights and biases
-        for (let i = 0; i < nLayers; i++) {
-            for (let j = 0; j < this.layers[i + 1]; j++) {
+        
+        // Update with optimizer
+        this.adamT++;
+        const b1 = 0.9, b2 = 0.999, eps = 1e-8;
+        for (let i = 0; i < n; i++)
+            for (let j = 0; j < this.layers[i+1]; j++)
                 for (let k = 0; k < this.layers[i]; k++) {
-                    this.weights[i][k][j] -= this.learningRate * deltas[i][j] * this.aValues[i][k];
+                    let g = deltas[i][j] * this.as_[i][k] + this.l2 * this.weights[i][k][j];
+                    if (this.optimizer === 'adam' || this.optimizer === 'adamw') {
+                        this.adamM[i][k][j] = b1 * this.adamM[i][k][j] + (1-b1) * g;
+                        this.adamV[i][k][j] = b2 * this.adamV[i][k][j] + (1-b2) * g*g;
+                        const mh = this.adamM[i][k][j] / (1 - Math.pow(b1, this.adamT));
+                        const vh = this.adamV[i][k][j] / (1 - Math.pow(b2, this.adamT));
+                        this.weights[i][k][j] -= this.lr * mh / (Math.sqrt(vh) + eps);
+                    } else {
+                        this.weights[i][k][j] -= this.lr * g;
+                    }
                 }
-                this.biases[i][j] -= this.learningRate * deltas[i][j];
+        for (let i = 0; i < n; i++)
+            for (let j = 0; j < this.layers[i+1]; j++)
+                this.biases[i][j] -= this.lr * deltas[i][j];
+    }
+    
+    train(X, y, epochs, batchSize, verbose = true) {
+        if (!batchSize) batchSize = X.length;
+        for (let ep = 0; ep < epochs; ep++) {
+            this.training = true;
+            const idx = [...Array(X.length).keys()].sort(() => Math.random() - 0.5);
+            for (let i = 0; i < X.length; i += batchSize) {
+                for (let j = i; j < Math.min(i+batchSize, X.length); j++) {
+                    this.backward(X[idx[j]], y[idx[j]]);
+                }
             }
+            this.training = false;
+            let loss = 0, correct = 0;
+            for (let i = 0; i < X.length; i++) {
+                const p = this.forward(X[i]);
+                for (let j = 0; j < p.length; j++) loss += (p[j]-y[i][j])**2;
+                if (p.length === 1 && (p[0]>=0.5?1:0) === (y[i][0]>=0.5?1:0)) correct++;
+            }
+            loss /= X.length;
+            this.history.push(loss);
+            if (verbose && (ep % Math.max(1, Math.floor(epochs/10)) === 0 || ep === epochs-1))
+                console.log(`Epoch ${ep}/${epochs} — loss: ${loss.toFixed(6)} — acc: ${(correct/X.length).toFixed(4)}`);
         }
     }
-
-    // Train on dataset
-    train(X, y, epochs, verbose = true) {
-        for (let epoch = 0; epoch < epochs; epoch++) {
-            let totalLoss = 0.0;
-            let correct = 0;
-
-            // Shuffle
-            const indices = Array.from({ length: X.length }, (_, i) => i);
-            for (let i = indices.length - 1; i > 0; i--) {
-                const j = Math.floor(Math.random() * (i + 1));
-                [indices[i], indices[j]] = [indices[j], indices[i]];
-            }
-
-            for (const idx of indices) {
-                this.backward(X[idx], y[idx]);
-                const pred = this.forward(X[idx]);
-                for (let j = 0; j < pred.length; j++) {
-                    totalLoss += (pred[j] - y[idx][j]) ** 2;
-                }
-                if (pred.length === 1) {
-                    const p = pred[0] >= 0.5 ? 1 : 0;
-                    const t = y[idx][0] >= 0.5 ? 1 : 0;
-                    if (p === t) correct++;
-                }
-            }
-
-            totalLoss /= X.length;
-            const acc = correct / X.length;
-
-            if (verbose && (epoch % Math.max(1, Math.floor(epochs / 10)) === 0 || epoch === epochs - 1)) {
-                console.log(`Epoch ${epoch}/${epochs} — loss: ${totalLoss.toFixed(6)} — acc: ${acc.toFixed(4)}`);
-            }
-        }
-    }
-
-    // Predict
-    predict(input) {
-        return this.forward(input);
-    }
-
-    // Summary
+    
+    predict(input) { this.training = false; return this.forward(input); }
+    
     summary() {
         let params = 0;
-        for (let i = 0; i < this.weights.length; i++) {
-            params += this.layers[i] * this.layers[i + 1] + this.layers[i + 1];
-        }
-        console.log('Neural Network:');
-        console.log(`  Layers: [${this.layers.join(', ')}]`);
-        console.log(`  Activation: ${this.activation}`);
-        console.log(`  Learning rate: ${this.learningRate}`);
-        console.log(`  Parameters: ${params}`);
+        for (let i = 0; i < this.weights.length; i++) params += this.layers[i]*this.layers[i+1]+this.layers[i+1];
+        console.log(`mznn v${MZNN_VERSION} — Layers: [${this.layers}] — Activation: ${this.activation} — Optimizer: ${this.optimizer} — Params: ${params}`);
     }
 }
 
@@ -218,22 +201,22 @@ class NeuralNetwork {
 // ============================================================
 
 function runDemo() {
-    console.log('=== mznn: XOR Demo (JavaScript) ===');
-
-    const X = [[0, 0], [0, 1], [1, 0], [1, 1]];
-    const y = [[0], [1], [1], [0]];
-
-    const nn = new NeuralNetwork([2, 4, 1], 'tanh', 0.5);
+    console.log(`=== mznn XOR Demo (JavaScript v${MZNN_VERSION}) ===\n`);
+    const X = [[0,0],[0,1],[1,0],[1,1]], y = [[0],[1],[1],[0]];
+    const nn = new NeuralNetwork([2,8,1], {activation:'tanh', optimizer:'adam', lr:0.01});
     nn.summary();
     console.log('\nTraining...');
-    nn.train(X, y, 2000, true);
-
+    nn.train(X, y, 2000, 4, true);
     console.log('\nResults:');
     for (let i = 0; i < X.length; i++) {
-        const pred = nn.predict(X[i]);
-        console.log(`  [${X[i]}] -> ${pred[0].toFixed(4)} (expected ${y[i][0]})`);
+        const p = nn.predict(X[i]);
+        console.log(`  [${X[i]}] -> ${p[0].toFixed(6)} (expected ${y[i][0]})`);
     }
 }
 
-// Run
-runDemo();
+// Parse args
+const args = process.argv.slice(2);
+if (args.includes('--demo') || args.length === 0) runDemo();
+else if (args.includes('--info')) console.log(`mznn v${MZNN_VERSION} — Activations: ${Activations.available().join(', ')} — Optimizers: sgd, adam, adamw`);
+else if (args.includes('--version')) console.log(`mznn v${MZNN_VERSION}`);
+else runDemo();
