@@ -1,0 +1,33 @@
+# ============================================================
+# mznn example: nonlinear regression in pure Mozhi.
+# Fits y = sin(x) with a GELU MLP + AdamW.
+#
+#   model = mznn.Sequential([mznn.Linear(1, 16), "gelu", mznn.Linear(16, 1)])
+#   mznn.train(model, X, y, 1500, 0.01, "adamw", "mse", 300)
+# ============================================================
+import mznn from "mznn"
+
+# Sample y = sin(x) over [-3, 3].
+fn make_data(n) {
+    X = []
+    y = []
+    i = 0
+    while i < n {
+        x = -3.0 + 6.0 * float(i) / float(n - 1)
+        push(X, [x])
+        push(y, [sin(x)])
+        i = i + 1
+    }
+    return { X: X, y: y }
+}
+
+data = make_data(100)
+X = data.X
+y = data.y
+
+model = mznn.Sequential([mznn.Linear(1, 16), "gelu", mznn.Linear(16, 1)])
+mznn.train(model, X, y, 1500, 0.01, "adamw", "mse", 300)
+
+pred = mznn.predict(model, X)
+mse = mznn.mse_loss(pred, y)
+echo("final MSE on train set: " + string(mse))

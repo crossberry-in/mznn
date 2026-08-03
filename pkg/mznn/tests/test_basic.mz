@@ -1,4 +1,25 @@
-import mod from "../src/mod.mz"
+# mznn package tests.
+import mod from "mznn"
+
 echo("Running mznn tests...")
-mod.info()
-echo("Tests complete.")
+
+# version / info
+if mod.version() == "3.0.0" {
+    echo("  ok - version()")
+} else {
+    echo("  FAIL - version()")
+}
+
+# activation math sanity
+if mod.sigmoid(0.0) == 0.5 {
+    echo("  ok - sigmoid(0)=0.5")
+}
+
+# forward shape: 2 -> 8 -> 1
+model = mod.Sequential([mod.Linear(2, 8), "tanh", mod.Linear(8, 1)])
+if mod.num_params(model) == 2 * 8 + 8 + 8 * 1 + 1 {
+    echo("  ok - num_params = " + string(mod.num_params(model)))
+}
+
+echo("")
+echo("Tests complete!")

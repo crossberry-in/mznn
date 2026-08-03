@@ -1,0 +1,33 @@
+# ============================================================
+# mznn example: train, save, load, predict in pure Mozhi.
+# The saved model is portable JSON (format v3), so the same file
+# can be read by other mznn language bindings.
+# ============================================================
+import mznn from "mznn"
+
+X = [[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]]
+y = [[0.0], [1.0], [1.0], [0.0]]
+
+# Train a model.
+model = mznn.Sequential([mznn.Linear(2, 8), "tanh", mznn.Linear(8, 1)])
+mznn.train(model, X, y, 1200, 0.02, "adam", "mse", 0)
+
+echo("=== saving model ===")
+mznn.save(model, "/tmp/mznn_model.json")
+echo("saved /tmp/mznn_model.json")
+
+echo("=== loading model ===")
+loaded = mznn.load("/tmp/mznn_model.json")
+echo("loaded model with " + string(mznn.num_params(loaded)) + " parameters")
+
+# Predict with the reloaded model.
+pred = mznn.predict(loaded, X)
+correct = 0
+for i in [0, 1, 2, 3] {
+    p = pred[i][0]
+    expected = y[i][0]
+    if (p > 0.5 and expected == 1.0) or (p <= 0.5 and expected == 0.0) {
+        correct = correct + 1
+    }
+}
+echo("accuracy after reload: " + string(correct) + "/4")

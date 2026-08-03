@@ -1,0 +1,75 @@
+# ============================================================
+# mznn — runnable forward-pass demo.
+#
+# The full mznn library (import mznn) targets the documented Mozhi
+# language spec. This file shows the SAME forward math (2 -> 2 -> 1,
+# tanh hidden, linear output) using only the core language subset
+# that runs on the current interpreter build, so it can be executed
+# today:
+#
+#     mozhi examples/xor_forward_demo.mz
+#
+# It uses a hand-constructed XOR network (hidden AND + OR combined
+# with output -2*h0 + 2*h1 - 0.5) and prints the predictions.
+# ============================================================
+
+# --- scalar math (identical to mznn.mz) ---------------------------------
+fn exp2(x) {
+    return 2.718281828459045 ** x
+}
+fn tanh2(x) {
+    e2 = exp2(2.0 * x)
+    return (e2 - 1.0) / (e2 + 1.0)
+}
+
+# dot product (returns scalar; no array building inside the function)
+fn dotp(a, b, n) {
+    s = 0.0
+    i = 0
+    while i < n {
+        s = s + a[i] * b[i]
+        i = i + 1
+    }
+    return s
+}
+
+# --- hand-constructed XOR weights (2 -> 2 tanh -> 1 linear) --------------
+#   h0 = tanh(2x0+2x1-3)  (AND: fires only for (1,1))
+#   h1 = tanh(2x0+2x1-1)  (OR : fires when any input is 1)
+#   out = -2*h0 + 2*h1 - 0.5
+W1 = [[2.0, 2.0], [2.0, 2.0]]
+b1 = [-3.0, -1.0]
+W2 = [[-2.0, 2.0]]
+b2 = [-0.5]
+
+X = [[0.0,0.0], [0.0,1.0], [1.0,0.0], [1.0,1.0]]
+y = [0.0, 1.0, 1.0, 0.0]
+
+echo("=== XOR forward pass (mznn math, hand-built weights) ===")
+correct = 0
+i = 0
+while i < 4 {
+    # hidden layer: h_j = tanh(W1[j] . x + b1[j])  -> built at top level
+    h = []
+    j = 0
+    while j < 2 {
+        push(h, tanh2(dotp(W1[j], X[i], 2) + b1[j]))
+        j = j + 1
+    }
+    # output: p = W2[0] . h + b2[0]   (linear output, threshold at 0.5)
+    p = dotp(W2[0], h, 2) + b2[0]
+
+    expected = y[i]
+    if p > 0.5 {
+        if expected == 1.0 {
+            correct = correct + 1
+        }
+    } else {
+        if expected == 0.0 {
+            correct = correct + 1
+        }
+    }
+    echo("XOR(" + string(int(X[i][0])) + "," + string(int(X[i][1])) + ") -> " + string(p) + "  expected " + string(int(expected)))
+    i = i + 1
+}
+echo("accuracy: " + string(correct) + "/4")

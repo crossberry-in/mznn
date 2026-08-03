@@ -1,0 +1,142 @@
+# =============================================================================
+# mznn — Mozhi upgrade demo: matrices & NN forward pass in pure Mozhi.
+#
+# Demonstrates the upgraded Mozhi language features (now runnable on the
+# rebuilt interpreter):
+#   - multi-line array / matrix literals (trailing commas allowed)
+#   - functions that build and RETURN arrays/matrices (push inside functions)
+#   - nested element assignment  m[i][j] = v  (and compound a[i] += v)
+#   - new math builtins: exp, log, pow, sqrt, min, max, round, clamp
+#
+# Run:   mozhi examples/mozhi_matrix_demo.mz
+# =============================================================================
+
+# --- matrix multiply: C = A * B ; A:[m x n], B:[n x p] -> C:[m x p] ---------
+fn matmul(A, B, m, n, p) {
+    C = [
+    ]
+    i = 0
+    while i < m {
+        row = [
+        ]
+        j = 0
+        while j < p {
+            s = 0.0
+            k = 0
+            while k < n {
+                s = s + A[i][k] * B[k][j]
+                k = k + 1
+            }
+            push(row, s)
+            j = j + 1
+        }
+        push(C, row)
+        i = i + 1
+    }
+    return C
+}
+
+# --- elementwise sigmoid over a vector ---------------------------------------
+fn sigmoid(x) {
+    return 1.0 / (1.0 + exp(0.0 - x))
+}
+fn sig_vec(v) {
+    out = [
+    ]
+    i = 0
+    while i < len(v) {
+        push(out, sigmoid(v[i]))
+        i = i + 1
+    }
+    return out
+}
+
+# --- dot product -------------------------------------------------------------
+fn dot(a, b, n) {
+    s = 0.0
+    i = 0
+    while i < n {
+        s = s + a[i] * b[i]
+        i = i + 1
+    }
+    return s
+}
+
+# --- a tiny NN layer: y = W x + b, then sigmoid ------------------------------
+fn layer_forward(W, b, x, out_n, in_n) {
+    y = [
+    ]
+    i = 0
+    while i < out_n {
+        push(y, sigmoid(dot(W[i], x, in_n) + b[i]))
+        i = i + 1
+    }
+    return y
+}
+
+# =============================================================================
+echo("=== Matrix multiply (multi-line literals) ===")
+A = [
+    [1.0, 2.0,],
+    [3.0, 4.0,],
+]
+B = [
+    [5.0, 6.0,],
+    [7.0, 8.0,],
+]
+C = matmul(A, B, 2, 2, 2)
+echo("A * B = [" + string(C[0][0]) + ", " + string(C[0][1]) + "; " + string(C[1][0]) + ", " + string(C[1][1]) + "]")
+
+echo("")
+echo("=== Nested element assignment m[i][j] = v ===")
+M = [
+    [0.0, 0.0,],
+    [0.0, 0.0,],
+]
+i = 0
+while i < 2 {
+    M[i][i] = 7.0
+    i = i + 1
+}
+echo("diag matrix M[0][0]=" + string(M[0][0]) + " M[1][1]=" + string(M[1][1]) + " M[0][1]=" + string(M[0][1]))
+
+echo("")
+echo("=== Compound element assignment a[i] += v ===")
+w = [1.0, 2.0, 3.0]
+w[1] += 10.0
+echo("w = [" + string(w[0]) + ", " + string(w[1]) + ", " + string(w[2]) + "]")
+
+echo("")
+echo("=== New math builtins ===")
+echo("exp(1)=" + string(exp(1.0)) + "  log(exp(2))=" + string(log(exp(2.0))))
+echo("pow(2,10)=" + string(pow(2,10)) + "  sqrt(144)=" + string(sqrt(144.0)))
+echo("min(3,7)=" + string(min(3,7)) + "  max(3.5,2)=" + string(max(3.5,2)))
+echo("round(3.6)=" + string(round(3.6)) + "  clamp(5,1,3)=" + string(clamp(5,1,3)))
+
+echo("")
+echo("=== NN forward: 2->3->1 (sigmoid) in pure Mozhi ===")
+W1 = [
+    [0.8, -0.5,],
+    [0.6,  0.7,],
+    [-0.4, 0.9,],
+]
+b1 = [0.1, 0.0, -0.2]
+W2 = [
+    [0.9, -0.6, 0.4,],
+]
+b2 = [0.0]
+X = [
+    [0.0, 0.0,],
+    [0.0, 1.0,],
+    [1.0, 0.0,],
+    [1.0, 1.0,],
+]
+i = 0
+while i < 4 {
+    h = layer_forward(W1, b1, X[i], 3, 2)
+    o = layer_forward(W2, b2, h, 1, 3)
+    echo("  x=(" + string(int(X[i][0])) + "," + string(int(X[i][1])) + ") -> " + string(o[0]))
+    i = i + 1
+}
+echo("")
+echo("=== Done: all upgraded Mozhi features working ===")

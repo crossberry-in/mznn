@@ -1,0 +1,45 @@
+# ============================================================
+# mznn example: XOR in pure Mozhi (PyTorch-like)
+#
+#   import mznn from "mznn"
+#   model = mznn.Sequential([mznn.Linear(2, 8), "tanh", mznn.Linear(8, 1)])
+#   mznn.train(model, X, y, 2000, 0.02, "adam", "mse", 500)
+#   pred = mznn.predict(model, X)
+# ============================================================
+import mznn from "mznn"
+
+# XOR truth table (batch x 1 targets)
+X = [
+    [0.0, 0.0],
+    [0.0, 1.0],
+    [1.0, 0.0],
+    [1.0, 1.0],
+]
+y = [
+    [0.0],
+    [1.0],
+    [1.0],
+    [0.0],
+]
+
+# Build the network: 2 -> 8 -> 1 with tanh hidden.
+model = mznn.Sequential([mznn.Linear(2, 8), "tanh", mznn.Linear(8, 1)])
+
+echo("mznn " + mznn.version())
+echo(model)
+
+# Train with Adam + MSE.
+mznn.train(model, X, y, 2000, 0.02, "adam", "mse", 500)
+
+# Evaluate.
+pred = mznn.predict(model, X)
+correct = 0
+for i in [0, 1, 2, 3] {
+    p = pred[i][0]
+    expected = y[i][0]
+    if (p > 0.5 and expected == 1.0) or (p <= 0.5 and expected == 0.0) {
+        correct = correct + 1
+    }
+    echo("XOR(" + string(int(X[i][0])) + "," + string(int(X[i][1])) + ") -> " + string(p) + "  expected " + string(int(expected)))
+}
+echo("accuracy: " + string(correct) + "/4")

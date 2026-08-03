@@ -1,0 +1,41 @@
+# ============================================================
+# mznn example: 3-class classification in pure Mozhi.
+# Uses softmax output + cross_entropy loss + Adam.
+#
+#   model = mznn.Sequential([mznn.Linear(2, 12), "relu", mznn.Linear(12, 3), "softmax"])
+#   mznn.train(model, X, y, 600, 0.02, "adam", "cross_entropy", 100)
+# ============================================================
+import mznn from "mznn"
+
+# Build a small 3-class dataset of points near the vertices of an equilateral
+# triangle centered at the origin.
+fn make_data() {
+    X = []
+    y = []
+    n = 30
+    c = 0
+    while c < 3 {
+        i = 0
+        while i < n {
+            ang = float(c) * 2.0 * 3.141592653589793 / 3.0
+            x = 1.0 * cos(ang)
+            yy = 1.0 * sin(ang)
+            push(X, [x, yy])
+            push(y, [float(c)])
+            i = i + 1
+        }
+        c = c + 1
+    }
+    return { X: X, y: y }
+}
+
+data = make_data()
+X = data.X
+y = data.y
+
+model = mznn.Sequential([mznn.Linear(2, 12), "relu", mznn.Linear(12, 3), "softmax"])
+
+mznn.train(model, X, y, 600, 0.02, "adam", "cross_entropy", 100)
+
+acc = mznn.accuracy(model, X, y)
+echo("classification accuracy: " + string(acc))

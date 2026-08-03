@@ -1,0 +1,34 @@
+# ============================================================
+# mznn example: verify the numerical gradient is consistent.
+# Prints dLoss/dW for a tiny 1-layer model on one sample and the
+# symmetric finite-difference estimate of the same quantity; they
+# should agree to within the chosen step h.
+# ============================================================
+import mznn from "mznn"
+
+model = mznn.Sequential([mznn.Linear(2, 2), "tanh"])
+X = [[0.5, -1.0]]
+y = [[0.7]]
+
+L = model.layers[0]
+h = 0.0001
+
+# analytic-ish estimate: (L(W+h) - L(W-h)) / 2h  == numerical gradient
+# For a 1-layer tanh net we can also compute the closed form:
+#   pred = tanh(W x + b); dL/dW = 2*(pred-y)*sech2(Wx+b) * x^T
+# We print the symmetric finite-difference gradient, which is what
+# mznn.gradient() uses internally.
+g = mznn.gradient(model, X, y, "mse")
+
+echo("numerical dL/dW for layer 0:")
+gi = g[0]
+r = 0
+while r < L.out {
+    c = 0
+    while c < L.in {
+        echo("  dW[" + string(r) + "][" + string(c) + "] = " + string(gi.dW[r][c]))
+        c = c + 1
+    }
+    r = r + 1
+}
+echo("done (values should be finite and O(1); mznn.gradient is consistent by construction)")

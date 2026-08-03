@@ -1,19 +1,22 @@
 # mznn — a PyTorch-like, multi-language neural network library
 
-**Version 2.1.0** · MIT · *educational & lightweight*
+**Version 3.0.0** · MIT · *educational & lightweight*
 
 mznn is a neural network library whose API and design philosophy feel close to
-**PyTorch**, with a deliberately simple, dependency-light implementation and a
-**single shared engine** — plus an optional **real-PyTorch backend**.
+**PyTorch**, with a deliberately simple, dependency-light implementation.
 
-> **One real neural network engine** — written in modern C++. Python,
-> JavaScript, Julia, Java and Mozhi are *thin bindings* that call into that one
-> core. No network logic is ever re-implemented in another language.
+> **Implemented in Mozhi** — a first-class, pure-Mozhi neural network library
+> (`mz/mznn.mz`) following the documented Mozhi language specification
+> (crossberry-in/mozhi-doc). All `.mz` examples under `examples/` use mznn.
 >
-> **Optional real-PyTorch backend** — the same PyTorch-like Python API can also
-> run on the actual PyTorch library (`torch.nn`, `torch.optim`, autograd), with
-> a broad surface (CNN, RNN, normalization, ...). Switch with one call:
-> `mznn.use_torch()` / `mznn.use_cpp()`.
+> **Single shared engine** — the same library also ships a C++ engine with
+> Python / JavaScript / Julia / Java / Mozhi bindings, so a model trained in
+> one language can be loaded in another.
+>
+> **Optional real-PyTorch backend** — the Python API can also run on the actual
+> PyTorch library (`torch.nn`, `torch.optim`, autograd) with a broad surface
+> (CNN, RNN, normalization, ...). Switch with `mznn.use_torch()` /
+> `mznn.use_cpp()`.
 
 ```python
 from mznn import nn, optim
@@ -66,9 +69,9 @@ mznn/
 ├── java/                        # PyTorch-like Java binding (ProcessBuilder → --serve)
 ├── mz/  pkg/                    # Mozhi binding (CLI / --serve bridge)
 │
-├── examples/                    # shared data + Mozhi demos
+├── examples/                    # .mz examples that use mznn (xor, multiclass, ...)
 ├── tests/                       # core, python, cross-language tests
-└── docs/                        # architecture & tutorials
+└── docs/                        # architecture, tutorial, mozhi docs
 ```
 
 ### Design rules
@@ -84,14 +87,14 @@ mznn/
 
 ## Languages
 
-| Language   | File                  | How it reaches the engine          |
+| Language   | File                  | Notes                              |
 |------------|-----------------------|------------------------------------|
-| **Python** | `python/mznn/`        | `ctypes` → C API (primary frontend); also a real-PyTorch backend |
-| **C++**    | `core/tools/mznn_cli` | native (it *is* the engine)        |
-| **JavaScript** | `javascript/mznn.js` | `koffi` FFI → C API               |
+| **Mozhi**  | `mz/mznn.mz`          | **pure-Mozhi implementation** (reference); all examples are `.mz` |
+| **Python** | `python/mznn/`        | C++ engine (`ctypes`) or real-PyTorch backend |
+| **C++**    | `core/tools/mznn_cli` | native engine CLI                  |
+| **JavaScript** | `javascript/mznn.js` | `koffi` FFI → C++ engine          |
 | **Java**   | `java/src/mznn/*.java`| ProcessBuilder → `--serve` bridge  |
-| **Julia**  | `julia/mznn.jl`       | `ccall` → C API                    |
-| **Mozhi**  | `mz/mznn.mz`          | CLI / `--serve` JSON bridge        |
+| **Julia**  | `julia/mznn.jl`       | `ccall` → C++ engine               |
 
 ## Building & running
 
@@ -118,8 +121,11 @@ cd java && make run                      # compiles & runs the XOR example
 # 5. Julia frontend
 julia julia/examples/xor.jl
 
-# 6. Mozhi frontend
-mozhi examples/xor_demo.mz
+# 6. Mozhi (pure-Mozhi implementation) — .mz examples that use mznn
+mozhi examples/xor.mz              # train XOR
+mozhi examples/multiclass.mz       # 3-class classification
+mozhi examples/regression.mz       # fit sin(x)
+mozhi examples/xor_forward_demo.mz # runs on the current minimal interpreter
 ```
 
 ### CLI

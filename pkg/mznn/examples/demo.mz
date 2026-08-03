@@ -1,2 +1,19 @@
-import mod from "../src/mod.mz"
-mod.train_xor()
+# mznn package demo — train XOR in pure Mozhi.
+import mod from "mznn"
+
+X = [[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]]
+y = [[0.0], [1.0], [1.0], [0.0]]
+
+model = mod.Sequential([mod.Linear(2, 8), "tanh", mod.Linear(8, 1)])
+mod.train(model, X, y, 2000, 0.02, "adam", "mse", 500)
+
+pred = mod.predict(model, X)
+correct = 0
+for i in [0, 1, 2, 3] {
+    p = pred[i][0]
+    expected = y[i][0]
+    if (p > 0.5 and expected == 1.0) or (p <= 0.5 and expected == 0.0) {
+        correct = correct + 1
+    }
+}
+echo("accuracy: " + string(correct) + "/4")
