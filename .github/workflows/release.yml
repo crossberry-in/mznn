@@ -1,4 +1,4 @@
-name: Build & Release mznn
+name: Build & Release mznn Binaries
 
 on:
   push:
@@ -10,41 +10,170 @@ permissions:
   contents: write
 
 jobs:
+  build:
+    name: Build for ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            runner: ubuntu-latest
+            cc: g++
+            output: mznn-linux-x86_64
+            flags: -O2 -s -lm
+          - target: linux-arm64
+            runner: ubuntu-latest
+            cc: aarch64-linux-gnu-g++
+            output: mznn-linux-arm64
+            flags: -O2 -s -lm
+          - target: macos-x86_64
+            runner: macos-13
+            cc: g++
+            output: mznn-macos-x86_64
+            flags: -O2 -lm
+          - target: macos-arm64
+            runner: macos-latest
+            cc: g++
+            output: mznn-macos-arm64
+            flags: -O2 -lm
+          - target: windows-x86_64
+            runner: ubuntu-latest
+            cc: x86_64-w64-mingw32-g++
+            output: mznn-windows-x86_64.exe
+            flags: -O2 -s -lm
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cross-compilers (Linux ARM64)
+        if: matrix.target == 'linux-arm64'
+        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+
+      - name: Install cross-compilers (Windows)
+        if: matrix.target == 'windows-x86_64'
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64
+
+      - name: Compile
+        run: |
+          mkdir -p binaries
+          ${{ matrix.cc }} ${{ matrix.flags }} cpp/mznn.cpp -o binaries/${{ matrix.output }}
+          file binaries/${{ matrix.output }}
+
+      - name: Test binary (native only)
+        if: matrix.target == 'linux-x86_64'
+        run: |
+          echo "=== Testing binary ==="
+          ./binaries/${{ matrix.output }} --info
+          echo ""
+          ./binaries/${{ matrix.output }} --demo 2>&1 | head -5
+          echo ""
+          echo "=== Testing emit ==="
+          ./binaries/${{ matrix.output }} --emit-python | head -3
+          ./binaries/${{ matrix.output }} --emit-js | head -3
+          ./binaries/${{ matrix.output }} --emit-mz | head -3
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mznn-${{ matrix.target }}
+          path: binaries/${{ matrix.output }}
+
   release:
     name: Create Release
+    if: always()
+    needs: build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+        continue-on-error: true
+
+      - name: Collect binaries
+        run: |
+          mkdir -p release-assets
+          find artifacts -type f -name 'mznn-*' -exec cp {} release-assets/ \;
+          # Also include source files
+          cp cpp/mznn.cpp release-assets/
+          cp mz/mznn.mz release-assets/
+          cp pkg/mznn/package.toml release-assets/
+          # Generate checksums
+          cd release-assets
+          sha256sum * > checksums-sha256.txt
+          ls -la
+
+      - name: Delete old release
+        uses: dev-drprasad/delete-tag-and-release@v1.0
+        with:
+          tag_name: ${{ github.ref_name }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          delete_release: true
+        continue-on-error: true
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          name: "mznn ${{ github.ref_name }}"
+          name: "mznn ${{ github.ref_name }} — Binary Release"
           body: |
             # mznn ${{ github.ref_name }} — Mozhi Neural Network
-            
-            Multi-language neural network: Python, C++, Julia, JavaScript.
-            
-            ## Download
-            
+
+            ## Binary Distribution — No Source Code Needed
+
+            The `mznn` binary is self-contained:
+            - **C++ neural network** runs natively
+            - **Python script** is embedded (use `--emit-python` to extract)
+            - **JavaScript script** is embedded (use `--emit-js` to extract)
+            - **.mz wrapper** is embedded (use `--emit-mz` to extract)
+
+            ## Binaries
+
+            | File | Platform |
+            |------|----------|
+            | `mznn-linux-x86_64` | Linux x86_64 |
+            | `mznn-linux-arm64` | Linux ARM64 |
+            | `mznn-macos-x86_64` | macOS Intel |
+            | `mznn-macos-arm64` | macOS Apple Silicon |
+            | `mznn-windows-x86_64.exe` | Windows x86_64 |
+
+            ## Usage
+
             ```bash
-            # From Mozhi (auto-downloads on import):
-            import mod from "mznn"
-            mod.demo()
+            # Download binary
+            curl -fsSL https://github.com/crossberry-in/mznn/releases/download/${{ github.ref_name }}/mznn-linux-x86_64 -o mznn
+            chmod +x mznn
+
+            # Run XOR demo
+            ./mznn --demo
+
+            # Train on CSV
+            ./mznn --train data.csv 1000
+
+            # Extract embedded Python script
+            ./mznn --emit-python > mznn.py
+
+            # Extract embedded JS script
+            ./mznn --emit-js > mznn.js
+
+            # Extract embedded .mz wrapper
+            ./mznn --emit-mz > mznn.mz
             ```
-            
-            ## Languages
-            - Python (numpy)
-            - C++ (no deps)
-            - JavaScript (Node.js)
-            - Julia
+
+            ## From Mozhi (auto-download)
+
+            ```mozhi
+            import mod from "mznn"
+            mod.demo()  # auto-downloads binary, runs XOR
+            ```
+
+            ## Checksums
+
+            See `checksums-sha256.txt` for file integrity verification.
           files: |
-            python/mznn.py
-            cpp/mznn.cpp
-            javascript/mznn.js
-            julia/mznn.jl
-            mz/mznn.mz
-            pkg/mznn/package.toml
+            release-assets/*
           draft: false
           prerelease: false
