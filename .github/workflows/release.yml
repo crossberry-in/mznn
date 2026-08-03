@@ -21,27 +21,27 @@ jobs:
             runner: ubuntu-latest
             cc: g++
             output: mznn-linux-x86_64
-            flags: -O2 -s -lm
+            flags: -O2 -s
           - target: linux-arm64
             runner: ubuntu-latest
             cc: aarch64-linux-gnu-g++
             output: mznn-linux-arm64
-            flags: -O2 -s -lm
+            flags: -O2 -s
           - target: macos-x86_64
             runner: macos-13
             cc: g++
             output: mznn-macos-x86_64
-            flags: -O2 -lm
+            flags: -O2
           - target: macos-arm64
             runner: macos-latest
             cc: g++
             output: mznn-macos-arm64
-            flags: -O2 -lm
+            flags: -O2
           - target: windows-x86_64
             runner: ubuntu-latest
             cc: x86_64-w64-mingw32-g++
             output: mznn-windows-x86_64.exe
-            flags: -O2 -s -lm
+            flags: -O2 -s
 
     steps:
       - uses: actions/checkout@v4
@@ -54,10 +54,10 @@ jobs:
         if: matrix.target == 'windows-x86_64'
         run: sudo apt-get update && sudo apt-get install -y mingw-w64
 
-      - name: Compile
+      - name: Compile (single C++ engine CLI)
         run: |
           mkdir -p binaries
-          ${{ matrix.cc }} ${{ matrix.flags }} cpp/mznn.cpp -o binaries/${{ matrix.output }}
+          ${{ matrix.cc }} -std=c++17 ${{ matrix.flags }} -Icore/include core/tools/mznn_cli.cpp -o binaries/${{ matrix.output }}
           file binaries/${{ matrix.output }}
 
       - name: Test binary (native only)
@@ -67,11 +67,6 @@ jobs:
           ./binaries/${{ matrix.output }} --info
           echo ""
           ./binaries/${{ matrix.output }} --demo 2>&1 | head -5
-          echo ""
-          echo "=== Testing emit ==="
-          ./binaries/${{ matrix.output }} --emit-python | head -3
-          ./binaries/${{ matrix.output }} --emit-js | head -3
-          ./binaries/${{ matrix.output }} --emit-mz | head -3
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -98,7 +93,7 @@ jobs:
           mkdir -p release-assets
           find artifacts -type f -name 'mznn-*' -exec cp {} release-assets/ \;
           # Also include source files
-          cp cpp/mznn.cpp release-assets/
+          cp core/tools/mznn_cli.cpp release-assets/
           cp mz/mznn.mz release-assets/
           cp pkg/mznn/package.toml release-assets/
           # Generate checksums
@@ -118,17 +113,22 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          name: "mznn ${{ github.ref_name }} — Binary Release"
+          name: "mznn ${{ github.ref_name }} — PyTorch-like Multi-Language Library"
           body: |
-            # mznn ${{ github.ref_name }} — Mozhi Neural Network
+            # mznn ${{ github.ref_name }}
 
-            ## Binary Distribution — No Source Code Needed
+            A lightweight, **PyTorch-like** neural network library with a **single
+            C++ engine**. Python, JavaScript, Julia and Mozhi are thin bindings
+            over that one core — no network logic is re-implemented per language.
 
-            The `mznn` binary is self-contained:
-            - **C++ neural network** runs natively
-            - **Python script** is embedded (use `--emit-python` to extract)
-            - **JavaScript script** is embedded (use `--emit-js` to extract)
-            - **.mz wrapper** is embedded (use `--emit-mz` to extract)
+            ## What's in this release
+
+            - **Single C++ engine** (`core/`): Tensor, Module, Linear, activations,
+              Sequential, MSE/CrossEntropy/BCE losses, SGD/Momentum/Adam/AdamW,
+              dropout, versioned JSON model format, stable C API.
+            - **PyTorch-like bindings**: Python (`ctypes`), JavaScript (`koffi` FFI),
+              Julia (`ccall`), Mozhi (CLI/`--serve` bridge).
+            - **Cross-language models**: train in one language, load & predict in another.
 
             ## Binaries
 
@@ -151,23 +151,17 @@ jobs:
             ./mznn --demo
 
             # Train on CSV
-            ./mznn --train data.csv 1000
+            ./mznn --train data.csv 2000 8 tanh adam
 
-            # Extract embedded Python script
-            ./mznn --emit-python > mznn.py
-
-            # Extract embedded JS script
-            ./mznn --emit-js > mznn.js
-
-            # Extract embedded .mz wrapper
-            ./mznn --emit-mz > mznn.mz
+            # Predict with a saved model
+            ./mznn --predict model.json 0 1
             ```
 
             ## From Mozhi (auto-download)
 
             ```mozhi
             import mod from "mznn"
-            mod.demo()  # auto-downloads binary, runs XOR
+            mod.demo()  # downloads binary, runs XOR
             ```
 
             ## Checksums

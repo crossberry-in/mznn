@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mznn"
+version = "2.1.0"
+description = "A lightweight, PyTorch-like multi-language neural network library with a single C++ engine."
+readme = "README.md"
+requires-python = ">=3.8"
+dependencies = ["numpy>=1.20"]
+license = { text = "MIT" }
+authors = [{ name = "mznn" }]
+keywords = ["neural-network", "pytorch-like", "mlp", "deep-learning", "educational"]
+
+[project.urls]
+Homepage = "https://github.com/crossberry-in/mznn"
+
+[tool.setuptools]
+packages = ["mznn"]
+
+[tool.setuptools.package-data]
+mznn = ["*.py"]

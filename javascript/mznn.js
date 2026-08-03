@@ -1,222 +1,283 @@
-/**
- * mznn — Mozhi Neural Network v2.0.0 (JavaScript)
- * 
- * MLP with: 7 activations, Adam optimizer, mini-batch, L2, dropout.
- * 
- * Usage: node javascript/mznn.js --demo
- * From Mozhi: run("node javascript/mznn.js --demo")
- */
+// mznn — JavaScript binding (PyTorch-like).
+//
+// This is a *thin FFI binding*: it loads the shared C++ engine (libmznn.so)
+// through the `koffi` library and forwards every call to it. All neural
+// network computation happens in the single C++ core — none is reimplemented
+// here. The API mirrors PyTorch: Sequential/Linear/ReLU..., MSELoss,
+// optimizers (SGD/Adam/AdamW), train()/eval(), and JSON save/load.
+//
+// Requires: `npm install koffi`
+const path = require('path');
+const koffi = require('koffi');
 
-const MZNN_VERSION = '2.0.0';
-const MODEL_FORMAT_VERSION = 2;
+// ---- locate the shared engine ----------------------------------------------
+function findLib() {
+    if (process.env.MZNN_LIB) return process.env.MZNN_LIB;
+    const here = __dirname;
+    const candidates = [
+        path.join(here, '..', 'core', 'build', 'libmznn.so'),
+        path.join(here, '..', 'core', 'build', 'libmznn.dylib'),
+        path.join(here, '..', 'core', 'build', 'mznn.dll'),
+        path.join(here, '_libmznn.so'),
+    ];
+    for (const c of candidates) {
+        try { require('fs').accessSync(c); return c; } catch (e) {}
+    }
+    throw new Error('mznn: could not find the compiled core. Run `cd core && make`.');
+}
 
-// ============================================================
-// Activations
-// ============================================================
+const lib = koffi.load(findLib());
 
-const Activations = {
-    sigmoid: (z) => 1.0 / (1.0 + Math.exp(-Math.max(-500, Math.min(500, z)))),
-    sigmoid_d: (z) => { const s = Activations.sigmoid(z); return s * (1 - s); },
-    tanh: (z) => Math.tanh(z),
-    tanh_d: (z) => 1 - Math.tanh(z) ** 2,
-    relu: (z) => Math.max(0, z),
-    relu_d: (z) => z > 0 ? 1 : 0,
-    leaky_relu: (z, a=0.01) => z > 0 ? z : a * z,
-    leaky_relu_d: (z, a=0.01) => z > 0 ? 1 : a,
-    elu: (z, a=1.0) => z > 0 ? z : a * (Math.exp(Math.max(-500, z)) - 1),
-    elu_d: (z, a=1.0) => z > 0 ? 1 : Activations.elu(z, a) + a,
-    gelu: (z) => { const c = Math.sqrt(2/Math.PI); return 0.5*z*(1+Math.tanh(c*(z+0.044715*z**3))); },
-    gelu_d: (z) => { const c=Math.sqrt(2/Math.PI); const i=c*(z+0.044715*z**3); const t=Math.tanh(i); return 0.5*(1+t)+0.5*z*(1-t*t)*c*(1+0.134145*z**2); },
-    swish: (z) => z * Activations.sigmoid(z),
-    swish_d: (z) => { const s=Activations.sigmoid(z); return s+z*s*(1-s); },
-    get(name) {
-        const r = { sigmoid:[this.sigmoid,this.sigmoid_d], tanh:[this.tanh,this.tanh_d],
-            relu:[this.relu,this.relu_d], leaky_relu:[this.leaky_relu,this.leaky_relu_d],
-            elu:[this.elu,this.elu_d], gelu:[this.gelu,this.gelu_d], swish:[this.swish,this.swish_d] };
-        return r[name] || r.sigmoid;
-    },
-    available() { return Object.keys({sigmoid:1,tanh:1,relu:1,leaky_relu:1,elu:1,gelu:1,swish:1}); }
+// ---- C function declarations ------------------------------------------------
+const mznn_model_new        = lib.func('void *mznn_model_new(void)');
+const mznn_model_free       = lib.func('void mznn_model_free(void *m)');
+const mznn_model_add_linear = lib.func('void mznn_model_add_linear(void *m, int in, int out)');
+const mznn_model_add_act    = lib.func('void mznn_model_add_activation(void *m, str kind)');
+const mznn_model_add_drop   = lib.func('void mznn_model_add_dropout(void *m, double p)');
+const mznn_model_output_size= lib.func('int mznn_model_output_size(void *m)');
+const mznn_model_train      = lib.func('void mznn_model_train(void *m)');
+const mznn_model_eval       = lib.func('void mznn_model_eval(void *m)');
+const mznn_model_forward    = lib.func('int mznn_model_forward(void *m, double *input, int batch, int in_cols, double *out)');
+const mznn_model_backward   = lib.func('int mznn_model_backward(void *m, double *upstream, int batch, int out_cols)');
+const mznn_model_num_params = lib.func('int mznn_model_num_params(void *m)');
+const mznn_model_get_params = lib.func('int mznn_model_get_params(void *m, double *out)');
+const mznn_model_set_params = lib.func('int mznn_model_set_params(void *m, double *in)');
+const mznn_model_num_grads  = lib.func('int mznn_model_num_grads(void *m)');
+const mznn_model_get_grads  = lib.func('int mznn_model_get_grads(void *m, double *out)');
+const mznn_model_zero_grad  = lib.func('int mznn_model_zero_grad(void *m)');
+const mznn_model_to_json    = lib.func('str mznn_model_to_json(void *m)');
+const mznn_model_from_json  = lib.func('int mznn_model_from_json(void *m, str json)');
+const mznn_loss_fn          = lib.func('int mznn_loss(str kind, double *out, int or, int oc, double *tgt, int tr, int tc, double *val, double *grad)');
+const mznn_optim_new        = lib.func('void *mznn_optim_new(void *m, str name, double lr, double momentum, double beta1, double beta2, double eps, double wd)');
+const mznn_optim_free       = lib.func('void mznn_optim_free(void *o)');
+const mznn_optim_step       = lib.func('void mznn_optim_step(void *o)');
+const mznn_optim_zero_grad  = lib.func('void mznn_optim_zero_grad(void *o)');
+const mznn_version          = lib.func('str mznn_version(void)');
+
+// ---- tiny helpers ------------------------------------------------------------
+function flat2d(a, rows, cols) {
+    // a: nested [[..],[..]] -> Float64Array
+    const buf = new Float64Array(rows * cols);
+    for (let r = 0; r < rows; r++)
+        for (let c = 0; c < cols; c++) buf[r * cols + c] = a[r][c];
+    return buf;
+}
+function reshape2d(buf, rows, cols) {
+    const out = [];
+    for (let r = 0; r < rows; r++) {
+        const row = [];
+        for (let c = 0; c < cols; c++) row.push(buf[r * cols + c]);
+        out.push(row);
+    }
+    return out;
+}
+function check(rc) {
+    if (rc < 0) throw new Error('mznn core error');
+}
+
+// ---- Parameter ----------------------------------------------------------------
+class Parameter {
+    constructor(model, index, shape) {
+        this._model = model; this._index = index; this._shape = shape;
+    }
+    get shape() { return [...this._shape]; }
+    get data() {
+        const all = new Float64Array(mznn_model_num_params(this._model._c));
+        mznn_model_get_params(this._model._c, all);
+        const n = this._shape.reduce((a, b) => a * b, 1);
+        return all.slice(this._index, this._index + n);
+    }
+    set data(v) {
+        const all = new Float64Array(mznn_model_num_params(this._model._c));
+        mznn_model_get_params(this._model._c, all);
+        for (let i = 0; i < v.length; i++) all[this._index + i] = v[i];
+        mznn_model_set_params(this._model._c, all);
+    }
+}
+
+// ---- Layers -------------------------------------------------------------------
+class Module {
+    train() { this.training = true; return this; }
+    eval() { this.training = false; return this; }
+}
+class Linear extends Module {
+    constructor(inFeatures, outFeatures, bias = true) {
+        super();
+        this.inFeatures = inFeatures; this.outFeatures = outFeatures; this.hasBias = bias;
+    }
+}
+class Activation extends Module {
+    constructor(name) { super(); this.name = name; }
+}
+const ENGINE_ACT_NAME = {
+    ReLU: 'relu', LeakyReLU: 'leaky_relu', Tanh: 'tanh', Sigmoid: 'sigmoid',
+    ELU: 'elu', GELU: 'gelu', SiLU: 'silu', Swish: 'silu', Softmax: 'softmax',
+};
+['ReLU', 'LeakyReLU', 'Tanh', 'Sigmoid', 'ELU', 'GELU', 'SiLU', 'Swish', 'Softmax']
+    .forEach(n => { module.exports[n] = class extends Activation { constructor() { super(ENGINE_ACT_NAME[n]); } }; });
+class Dropout extends Module {
+    constructor(p = 0.5) { super(); this.p = p; }
+}
+
+// ---- Sequential ----------------------------------------------------------------
+class Sequential extends Module {
+    constructor(...layers) {
+        super();
+        this._layers = layers;
+        this._c = null;
+    }
+    _build() {
+        const c = mznn_model_new();
+        for (const l of this._layers) {
+            if (l instanceof Linear) mznn_model_add_linear(c, l.inFeatures, l.outFeatures);
+            else if (l instanceof Activation) mznn_model_add_act(c, l.name);
+            else if (l instanceof Dropout) mznn_model_add_drop(c, l.p);
+            else throw new Error('mznn: unsupported layer');
+        }
+        mznn_model_train(c);
+        this._c = c;
+    }
+    _ensure() {
+        if (!this._c) this._build();
+        return this._c;
+    }
+    train() { this.training = true; if (this._c) mznn_model_train(this._c); return this; }
+    eval() { this.training = false; if (this._c) mznn_model_eval(this._c); return this; }
+
+    forward(x) {
+        const c = this._ensure();
+        const rows = x.length, cols = x[0].length;
+        const outCols = mznn_model_output_size(c);
+        const inb = flat2d(x, rows, cols);
+        const outb = new Float64Array(rows * outCols);
+        check(mznn_model_forward(c, inb, rows, cols, outb));
+        const t = { data: reshape2d(outb, rows, outCols), _model: this };
+        return t;
+    }
+    _backward(grad) {
+        const c = this._ensure();
+        const rows = grad.length, cols = grad[0].length;
+        const g = flat2d(grad, rows, cols);
+        check(mznn_model_backward(c, g, rows, cols));
+    }
+
+    parameters() {
+        const c = this._ensure();
+        const shapes = [];
+        for (const l of this._layers) {
+            if (l instanceof Linear) {
+                shapes.push([l.outFeatures, l.inFeatures]);
+                if (l.hasBias) shapes.push([l.outFeatures, 1]);
+            }
+        }
+        const params = [];
+        let idx = 0;
+        for (const s of shapes) { params.push(new Parameter(this, idx, s)); idx += s[0] * s[1]; }
+        return params;
+    }
+    zeroGrad() { if (this._c) mznn_model_zero_grad(this._c); }
+    toJSON() { return mznn_model_to_json(this._ensure()); }
+    save(p) { require('fs').writeFileSync(p, this.toJSON()); }
+    fromJSON(s) {
+        if (this._c) mznn_model_free(this._c);
+        this._c = mznn_model_new();
+        check(mznn_model_from_json(this._c, s));
+        return this;
+    }
+    load(p) { return this.fromJSON(require('fs').readFileSync(p, 'utf8')); }
+}
+module.exports.Sequential = Sequential;
+module.exports.Linear = Linear;
+module.exports.Activation = Activation;
+module.exports.Dropout = Dropout;
+
+// ---- Loss ----------------------------------------------------------------------
+class Loss {
+    constructor(value, grad, model) { this._value = value; this._grad = grad; this._model = model; }
+    item() { return this._value; }
+    backward() { if (this._model) this._model._backward(this._grad); }
+}
+class _Criterion {
+    constructor(kind) { this._kind = kind; }
+    __call__(output, target) {
+        const out = output.data, tgt = target.data;
+        const rows = out.length, cols = out[0].length;
+        const ob = flat2d(out, rows, cols);
+        const tb = flat2d(tgt, tgt.length, tgt[0].length);
+        const val = new Float64Array(1);
+        const grad = new Float64Array(rows * cols);
+        check(mznn_loss_fn(this._kind, ob, rows, cols, tb, tgt.length, tgt[0].length, val, grad));
+        return new Loss(val[0], reshape2d(grad, rows, cols), output._model || null);
+    }
+}
+// Loss factories return a *callable* criterion function: criterion(pred, target)
+function asData(x) { return (x && Array.isArray(x.data)) ? x.data : x; }
+function computeLoss(kind, output, target) {
+    const out = asData(output), tgt = asData(target);
+    const rows = out.length, cols = out[0].length;
+    const ob = flat2d(out, rows, cols);
+    const tb = flat2d(tgt, tgt.length, tgt[0].length);
+    const val = new Float64Array(1);
+    const grad = new Float64Array(rows * cols);
+    check(mznn_loss_fn(kind, ob, rows, cols, tb, tgt.length, tgt[0].length, val, grad));
+    return new Loss(val[0], reshape2d(grad, rows, cols), output._model || null);
+}
+function criterionClass(kind) {
+    return function() {
+        const f = (output, target) => computeLoss(kind, output, target);
+        return f;
+    };
+}
+module.exports.MSELoss = criterionClass('mse');
+module.exports.CrossEntropyLoss = criterionClass('cross_entropy');
+module.exports.BCELoss = criterionClass('binary_cross_entropy');
+
+// ---- Optimizers ------------------------------------------------------------------
+class Optimizer {
+    constructor(params, lr, engineName, extra = {}) {
+        this.paramGroups = [{ params, lr }];
+        const model = params.length ? params[0]._model : null;
+        this._c = null;
+        if (model) {
+            this._c = mznn_optim_new(
+                model._ensure(), engineName, lr,
+                extra.momentum || 0, extra.beta1 || 0.9, extra.beta2 || 0.999,
+                extra.eps || 1e-8, extra.weightDecay || 0);
+        }
+    }
+    step() { if (this._c) mznn_optim_step(this._c); }
+    zeroGrad() { if (this._c) mznn_optim_zero_grad(this._c); }
+}
+module.exports.SGD = class extends Optimizer {
+    constructor(params, opts = {}) {
+        const lr = opts.lr != null ? opts.lr : 0.01;
+        const name = (opts.momentum && opts.momentum > 0) ? 'sgd_momentum' : 'sgd';
+        super(params, lr, name, { momentum: opts.momentum || 0, weightDecay: opts.weightDecay || 0 });
+    }
+};
+module.exports.Adam = class extends Optimizer {
+    constructor(params, opts = {}) {
+        const b = opts.betas || [0.9, 0.999];
+        super(params, opts.lr != null ? opts.lr : 0.001, 'adam',
+            { beta1: b[0], beta2: b[1], eps: opts.eps || 1e-8, weightDecay: opts.weightDecay || 0 });
+    }
+};
+module.exports.AdamW = class extends Optimizer {
+    constructor(params, opts = {}) {
+        const b = opts.betas || [0.9, 0.999];
+        super(params, opts.lr != null ? opts.lr : 0.001, 'adamw',
+            { beta1: b[0], beta2: b[1], eps: opts.eps || 1e-8, weightDecay: opts.weightDecay != null ? opts.weightDecay : 1e-2 });
+    }
 };
 
-// ============================================================
-// Neural Network
-// ============================================================
-
-class NeuralNetwork {
-    constructor(layers, opts = {}) {
-        this.layers = layers;
-        this.activation = opts.activation || 'tanh';
-        this.loss = opts.loss || 'mse';
-        this.optimizer = opts.optimizer || 'adam';
-        this.lr = opts.lr || 0.01;
-        this.l2 = opts.l2 || 0.0;
-        this.dropout = opts.dropout || 0.0;
-        this.training = false;
-        this.history = [];
-        
-        // Auto output activation
-        if (opts.output_activation) this.output_activation = opts.output_activation;
-        else if (this.loss === 'cross_entropy') this.output_activation = 'sigmoid';
-        else this.output_activation = this.activation;
-        
-        [this.actFn, this.actD] = Activations.get(this.activation);
-        [this.outActFn, this.outActD] = this.output_activation === 'softmax' 
-            ? [null, null] : Activations.get(this.output_activation);
-        
-        // Init weights (He for relu-family, Xavier otherwise)
-        this.weights = []; this.biases = [];
-        const reluFamily = ['relu','leaky_relu','elu','gelu','swish'];
-        for (let i = 0; i < layers.length - 1; i++) {
-            const std = reluFamily.includes(this.activation) 
-                ? Math.sqrt(2/layers[i]) : Math.sqrt(2/(layers[i]+layers[i+1]));
-            const w = [], b = [];
-            for (let j = 0; j < layers[i]; j++) {
-                const row = [];
-                for (let k = 0; k < layers[i+1]; k++) {
-                    // Box-Muller
-                    const u1 = Math.random() || 1e-10, u2 = Math.random();
-                    row.push(Math.sqrt(-2*Math.log(u1)) * Math.cos(2*Math.PI*u2) * std);
-                }
-                w.push(row);
-            }
-            for (let j = 0; j < layers[i+1]; j++) b.push(0);
-            this.weights.push(w); this.biases.push(b);
-        }
-        
-        // Adam state
-        this.adamT = 0;
-        this.adamM = this.weights.map(w => w.map(r => r.map(() => 0)));
-        this.adamV = this.weights.map(w => w.map(r => r.map(() => 0)));
-    }
-    
-    forward(input) {
-        this.zs = []; this.as_ = [input.slice()];
-        let a = input.slice();
-        for (let i = 0; i < this.weights.length; i++) {
-            const z = [];
-            for (let j = 0; j < this.layers[i+1]; j++) {
-                let s = this.biases[i][j];
-                for (let k = 0; k < this.layers[i]; k++) s += a[k] * this.weights[i][k][j];
-                z.push(s);
-            }
-            this.zs.push(z.slice());
-            const newA = [];
-            for (let j = 0; j < this.layers[i+1]; j++) {
-                if (i === this.weights.length - 1) {
-                    newA.push(this.output_activation === 'sigmoid' 
-                        ? Activations.sigmoid(z[j]) : this.outActFn ? this.outActFn(z[j]) : Activations.sigmoid(z[j]));
-                } else {
-                    newA.push(this.actFn(z[j]));
-                    if (this.training && this.dropout > 0 && Math.random() < this.dropout) newA[j] = 0;
-                    else if (this.training && this.dropout > 0) newA[j] /= (1 - this.dropout);
-                }
-            }
-            a = newA; this.as_.push(a.slice());
-        }
-        return a;
-    }
-    
-    backward(input, target) {
-        const out = this.forward(input);
-        const n = this.weights.length;
-        const deltas = [];
-        
-        // Output delta
-        const od = [];
-        for (let j = 0; j < out.length; j++) {
-            const err = out[j] - target[j];
-            if (this.loss === 'cross_entropy') od.push(err);
-            else od.push(err * (this.outActD ? this.outActD(this.zs[n-1][j]) : 1));
-        }
-        deltas[n-1] = od;
-        
-        // Hidden deltas
-        for (let i = n-2; i >= 0; i--) {
-            const d = [];
-            for (let j = 0; j < this.layers[i+1]; j++) {
-                let e = 0;
-                for (let k = 0; k < this.layers[i+2]; k++) e += deltas[i+1][k] * this.weights[i+1][j][k];
-                d.push(e * this.actD(this.zs[i][j]));
-            }
-            deltas[i] = d;
-        }
-        
-        // Update with optimizer
-        this.adamT++;
-        const b1 = 0.9, b2 = 0.999, eps = 1e-8;
-        for (let i = 0; i < n; i++)
-            for (let j = 0; j < this.layers[i+1]; j++)
-                for (let k = 0; k < this.layers[i]; k++) {
-                    let g = deltas[i][j] * this.as_[i][k] + this.l2 * this.weights[i][k][j];
-                    if (this.optimizer === 'adam' || this.optimizer === 'adamw') {
-                        this.adamM[i][k][j] = b1 * this.adamM[i][k][j] + (1-b1) * g;
-                        this.adamV[i][k][j] = b2 * this.adamV[i][k][j] + (1-b2) * g*g;
-                        const mh = this.adamM[i][k][j] / (1 - Math.pow(b1, this.adamT));
-                        const vh = this.adamV[i][k][j] / (1 - Math.pow(b2, this.adamT));
-                        this.weights[i][k][j] -= this.lr * mh / (Math.sqrt(vh) + eps);
-                    } else {
-                        this.weights[i][k][j] -= this.lr * g;
-                    }
-                }
-        for (let i = 0; i < n; i++)
-            for (let j = 0; j < this.layers[i+1]; j++)
-                this.biases[i][j] -= this.lr * deltas[i][j];
-    }
-    
-    train(X, y, epochs, batchSize, verbose = true) {
-        if (!batchSize) batchSize = X.length;
-        for (let ep = 0; ep < epochs; ep++) {
-            this.training = true;
-            const idx = [...Array(X.length).keys()].sort(() => Math.random() - 0.5);
-            for (let i = 0; i < X.length; i += batchSize) {
-                for (let j = i; j < Math.min(i+batchSize, X.length); j++) {
-                    this.backward(X[idx[j]], y[idx[j]]);
-                }
-            }
-            this.training = false;
-            let loss = 0, correct = 0;
-            for (let i = 0; i < X.length; i++) {
-                const p = this.forward(X[i]);
-                for (let j = 0; j < p.length; j++) loss += (p[j]-y[i][j])**2;
-                if (p.length === 1 && (p[0]>=0.5?1:0) === (y[i][0]>=0.5?1:0)) correct++;
-            }
-            loss /= X.length;
-            this.history.push(loss);
-            if (verbose && (ep % Math.max(1, Math.floor(epochs/10)) === 0 || ep === epochs-1))
-                console.log(`Epoch ${ep}/${epochs} — loss: ${loss.toFixed(6)} — acc: ${(correct/X.length).toFixed(4)}`);
-        }
-    }
-    
-    predict(input) { this.training = false; return this.forward(input); }
-    
-    summary() {
-        let params = 0;
-        for (let i = 0; i < this.weights.length; i++) params += this.layers[i]*this.layers[i+1]+this.layers[i+1];
-        console.log(`mznn v${MZNN_VERSION} — Layers: [${this.layers}] — Activation: ${this.activation} — Optimizer: ${this.optimizer} — Params: ${params}`);
-    }
-}
-
-// ============================================================
-// XOR Demo
-// ============================================================
-
-function runDemo() {
-    console.log(`=== mznn XOR Demo (JavaScript v${MZNN_VERSION}) ===\n`);
-    const X = [[0,0],[0,1],[1,0],[1,1]], y = [[0],[1],[1],[0]];
-    const nn = new NeuralNetwork([2,8,1], {activation:'tanh', optimizer:'adam', lr:0.01});
-    nn.summary();
-    console.log('\nTraining...');
-    nn.train(X, y, 2000, 4, true);
-    console.log('\nResults:');
-    for (let i = 0; i < X.length; i++) {
-        const p = nn.predict(X[i]);
-        console.log(`  [${X[i]}] -> ${p[0].toFixed(6)} (expected ${y[i][0]})`);
-    }
-}
-
-// Parse args
-const args = process.argv.slice(2);
-if (args.includes('--demo') || args.length === 0) runDemo();
-else if (args.includes('--info')) console.log(`mznn v${MZNN_VERSION} — Activations: ${Activations.available().join(', ')} — Optimizers: sgd, adam, adamw`);
-else if (args.includes('--version')) console.log(`mznn v${MZNN_VERSION}`);
-else runDemo();
+module.exports.version = () => mznn_version();
+module.exports.nn = {
+    Sequential, Linear, Activation, Dropout,
+    ReLU: module.exports.ReLU, LeakyReLU: module.exports.LeakyReLU,
+    Tanh: module.exports.Tanh, Sigmoid: module.exports.Sigmoid,
+    ELU: module.exports.ELU, GELU: module.exports.GELU, SiLU: module.exports.SiLU,
+    Swish: module.exports.Swish, Softmax: module.exports.Softmax,
+    MSELoss: module.exports.MSELoss, CrossEntropyLoss: module.exports.CrossEntropyLoss,
+    BCELoss: module.exports.BCELoss,
+};
+module.exports.optim = { SGD: module.exports.SGD, Adam: module.exports.Adam, AdamW: module.exports.AdamW };

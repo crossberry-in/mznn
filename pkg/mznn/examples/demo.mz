@@ -1,2 +1,2 @@
 import mod from "../src/mod.mz"
-mod.demo()
+mod.train_xor()

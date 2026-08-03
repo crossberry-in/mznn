@@ -1,48 +1,43 @@
 # Changelog
 
-## v2.0.0 — 2026-08-03
+## 2.1.0 — PyTorch-like multi-language library (single engine)
 
-### Added
-- 8 activation functions: sigmoid, tanh, relu, leaky_relu, elu, gelu, swish, softmax
-- 4 optimizers: SGD, Momentum, Adam, AdamW (decoupled weight decay)
-- Weight initialization: Xavier/Glorot, He/Kaiming, orthogonal, normal, auto
-- L2 weight decay regularization
-- Dropout (inverted) with train/eval mode handling
-- Mini-batch training with shuffling
-- Loss functions: MSE, cross-entropy, categorical cross-entropy
-- Gradient checking (numerical vs analytical)
-- Versioned JSON model format (format_version = 2)
-- Auto-download binary from GitHub release in .mz wrapper
-- CLI: --demo, --train, --predict, --info, --version, --emit-python, --emit-js
+Rebuilt from the ground up as a **single-engine** library:
 
-### Changed
-- Default optimizer changed from SGD to Adam
-- Default activation changed from sigmoid to tanh
-- Default network architecture: [2, 8, 1] (was [2, 4, 1])
-- Model JSON now includes format_version, library, library_version
-- Weight initialization auto-selects based on activation function
+### Core (C++)
+- New `Tensor` (2D matrix + optional gradient) and `Module` foundation
+  (`forward` / `backward` / `parameters` / `train` / `eval`), mirroring
+  `nn.Module`. Parameters are shared (`shared_ptr<Tensor>`) so modules,
+  optimizers and serialization observe the same tensors.
+- Layer modules: `Linear`, activations (`sigmoid`, `tanh`, `relu`, `leaky_relu`,
+  `elu`, `gelu`, `silu/swish`, `softmax`), inverted `Dropout`, `Sequential`.
+- Losses: `MSE`, `CrossEntropy` (stable softmax), `BCE` — each returns value
+  **and** gradient w.r.t. the output (powering `loss.backward()`).
+- Optimizers as a separate concept: `SGD`, `SGD+Momentum`, `Adam`, `AdamW`.
+- Manual, readable backprop with **numerical gradient verification**.
+- Versioned, portable **JSON model format** (`serialize.hpp`).
+- Stable **C API** (`c_api.h`) — the single boundary all bindings use.
+- CLI with `--version/--info/--demo/--train/--predict` and a `--serve`
+  line-JSON bridge for FFI-less languages.
 
-### Fixed
-- Numerical stability in softmax (max subtraction)
-- Gradient clipping in sigmoid to prevent overflow
+### Bindings (all thin, all call the one engine)
+- **Python** — primary PyTorch-like frontend via `ctypes`
+  (`nn.Sequential`, `nn.Linear`, `optim.Adam`, `loss.backward()`, save/load).
+- **JavaScript** — PyTorch-like binding via `koffi` FFI.
+- **Julia** — PyTorch-like binding via `ccall`.
+- **Mozhi** — binding via CLI / `--serve`.
 
-## v1.1.0 — 2026-08-02
+### Cross-language
+- The same model can be trained in one language and loaded/predicted in another
+  (`tests/cross_language.sh`).
 
-### Added
-- Binary distribution (no source code in release)
-- Embedded Python + JS scripts in C++ binary
-- Auto-download from GitHub release in .mz wrapper
-- Platform detection (Linux x86_64/ARM64, macOS, Windows)
+### Examples, tests, docs
+- PyTorch-style examples: XOR, multi-class classification, regression.
+- Core C++ self-tests, Python test suite, cross-language test.
+- `docs/architecture.md` and `docs/tutorial.md`.
 
-## v1.0.0 — 2026-08-02
-
-### Added
-- Initial release
-- Python implementation (numpy)
-- C++ implementation (no dependencies)
-- JavaScript implementation (Node.js)
-- Julia implementation
-- Mozhi wrapper (.mz)
-- XOR demo in all languages
-- Train, predict, save/load
-- PKG manager support
+## 2.0.0 — Multi-language neural network library (legacy)
+- 8 activations, 4 optimizers, weight init, L2/dropout, mini-batch, gradient
+  check, versioned JSON model format, CLI, auto-downloading Mozhi wrapper.
+- Implemented independently in each language (superseded by the single-engine
+  design in 2.1.0).

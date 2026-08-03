@@ -1,107 +1,98 @@
 # ============================================================
-# mznn — Mozhi Neural Network (v2.0.0)
-# Binary distribution — auto-download from GitHub
-# 8 activations, 4 optimizers, L2, dropout, mini-batch
+# mznn — Mozhi Neural Network (v2.1.0)
+# Single-engine library. This Mozhi module is a thin wrapper that
+# drives the shared C++ engine (core/build/mznn) over its CLI /
+# serve protocol. All neural network logic lives in the C++ core.
+#
+# Uses:
+#   import mod from "mznn"
+#   mod.demo()            # train XOR on the engine, print accuracy
+#   mod.train("data.csv", 2000, "8", "tanh", "adam")
+#   mod.version(), mod.info()
 # ============================================================
 
-const GITHUB_REPO = "crossberry-in/mznn"
-const RELEASE_TAG = "v2.0.0"
-const BASE_URL = "https://github.com/" + GITHUB_REPO + "/releases/download/" + RELEASE_TAG
+const MZNN_VERSION = "2.1.0"
 
-fn _detect_asset() {
-    os_type = run("uname -s 2>/dev/null").trim()
-    arch = run("uname -m 2>/dev/null").trim()
-    if os_type == "Linux" {
-        if arch == "x86_64" { return "mznn-linux-x86_64" }
-        if arch == "aarch64" or arch == "arm64" { return "mznn-linux-arm64" }
-    }
-    if os_type == "Darwin" {
-        if arch == "x86_64" { return "mznn-macos-x86_64" }
-        if arch == "arm64" { return "mznn-macos-arm64" }
-    }
-    return "mznn-linux-x86_64"
-}
-
-fn _binary_path() { return ".mozhi/libs/mznn/mznn" }
-
-fn _ensure_binary() {
-    if file_exists(_binary_path()) { return _binary_path() }
-    echo("  [mznn] Downloading binary v" + RELEASE_TAG + "...")
-    run("mkdir -p .mozhi/libs/mznn")
-    asset = _detect_asset()
-    url = BASE_URL + "/" + asset
-    run("curl -fsSL '" + url + "' -o '" + _binary_path() + "' 2>/dev/null")
-    if file_exists(_binary_path()) {
-        run("chmod +x '" + _binary_path() + "'")
-        echo("  [mznn] Binary downloaded")
-        return _binary_path()
-    }
-    if file_exists("cpp/mznn.cpp") {
-        run("g++ -std=c++17 -O2 -s -o '" + _binary_path() + "' cpp/mznn.cpp -lm 2>/dev/null")
-        if file_exists(_binary_path()) { run("chmod +x '" + _binary_path() + "'"); return _binary_path() }
-    }
+# Look for the built engine binary (local build first, else .mozhi cache).
+fn _binary_path() {
+    if file_exists("core/build/mznn") { return "core/build/mznn" }
+    if file_exists("binaries/mznn-linux-x86_64") { return "binaries/mznn-linux-x86_64" }
+    if file_exists(".mozhi/libs/mznn/mznn") { return ".mozhi/libs/mznn/mznn" }
     return ""
 }
 
 fn _run(args) {
-    p = _ensure_binary()
-    if p == "" { return "[mznn] Binary not available" }
+    p = _binary_path()
+    if p == "" {
+        return "[mznn] Engine binary not found. Build it with: cd core && make"
+    }
     return run(p + " " + args + " 2>&1")
 }
 
-fn demo() { echo(_run("--demo")) }
-fn info() { echo(_run("--info")) }
-fn train(data, epochs) {
-    if epochs == "" { epochs = "2000" }
-    echo(_run("--train " + data + " " + string(epochs)))
+# --- public API ---------------------------------------------------------
+
+fn version() { return _run("--version").trim() }
+fn info()    { return _run("--info") }
+
+fn demo() {
+    result = _run("--demo")
+    echo(result)
+    return result
 }
-fn languages() { echo(_run("--languages")) }
-fn version() { echo(_run("--version")) }
+
+# Train an MLP on a CSV (last column = target).
+#   arch   : "8,4"   hidden sizes
+#   act    : tanh | relu | sigmoid | gelu | silu ...
+#   optim  : sgd | sgd_momentum | adam | adamw
+fn train(data, epochs, arch, act, optim) {
+    if epochs == "" { epochs = "2000" }
+    if arch == ""  { arch = "8" }
+    if act == ""   { act = "tanh" }
+    if optim == "" { optim = "adam" }
+    cmd = "--train " + data + " " + string(epochs) + " " + arch + " " + act + " " + optim
+    echo(_run(cmd))
+    return _run(cmd)
+}
+
+# PyTorch-style convenience: build a 2->H->1 tanh net and train XOR.
+fn train_xor() {
+    path = "/tmp/mznn_xor.csv"
+    write_file(path, "0,0,0\n0,1,1\n1,0,1\n1,1,0")
+    echo("=== mznn: training XOR (PyTorch-style MLP) ===")
+    return train(path, 2000, "8", "tanh", "adam")
+}
 
 fn demo_python() {
-    if file_exists("python/mznn.py") {
-        echo(run("python3 python/mznn.py --demo 2>&1"))
+    if file_exists("python/examples/xor.py") {
+        echo(run("python3 python/examples/xor.py 2>&1"))
     } else {
-        echo("[mznn] Python script not found locally")
+        echo("[mznn] Python example not found locally")
     }
 }
 
 fn demo_js() {
-    if file_exists("javascript/mznn.js") {
-        echo(run("node javascript/mznn.js --demo 2>&1"))
+    if file_exists("javascript/examples/xor.js") {
+        echo(run("node javascript/examples/xor.js 2>&1"))
     } else {
-        echo("[mznn] JS script not found locally")
+        echo("[mznn] JS example not found locally")
     }
 }
 
 fn demo_all() {
-    echo("=== mznn v2.0.0: All Demos ===")
+    echo("=== mznn " + MZNN_VERSION + ": All-Demos ===")
     echo("")
-    echo("--- C++ (native binary) ---")
+    echo("--- C++ (native engine) ---")
     demo()
     echo("")
     if run("which python3 2>/dev/null").trim() != "" {
-        echo("--- Python ---")
+        echo("--- Python (PyTorch-like frontend) ---")
         demo_python()
         echo("")
     }
     if run("which node 2>/dev/null").trim() != "" {
-        echo("--- JavaScript ---")
+        echo("--- JavaScript (koffi FFI) ---")
         demo_js()
         echo("")
     }
-    echo("=== Done ===")
-}
-
-fn create_xor_data() {
-    write_file("/tmp/mznn_xor.csv", "0,0,0\n0,1,1\n1,0,1\n1,1,0")
-    return "/tmp/mznn_xor.csv"
-}
-
-fn run_xor_pipeline() {
-    echo("=== mznn: XOR Pipeline ===")
-    create_xor_data()
-    train("/tmp/mznn_xor.csv", 2000)
-    demo()
     echo("=== Done ===")
 }

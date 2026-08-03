@@ -1,7 +1,26 @@
+# Python
 __pycache__/
 *.pyc
+*.pyo
+*.egg-info/
+
+# C++ build output
+core/build/
 *.o
+*.so
+*.dylib
+*.dll
+
+# JavaScript
+node_modules/
+
+# Julia
+*.ji
+
+# Runtime artifacts
 *.exe
 mznn_cpp
+
+# Saved models (generated, not source)
 *.json
 !package.toml

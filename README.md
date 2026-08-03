@@ -1,84 +1,138 @@
-# mznn — Mozhi Neural Network v2.0.0
+# mznn — a PyTorch-like, multi-language neural network library
 
-A lightweight, educational neural network library for Mozhi. Multi-language: Python, C++, JavaScript, Julia.
+**Version 2.1.0** · MIT · *educational & lightweight*
 
-## What's New in v2.0.0
+mznn is a neural network library whose API and design philosophy feel close to
+**PyTorch**, but with a deliberately simple, dependency-light implementation
+and a **single shared engine**.
 
-- **8 activation functions**: sigmoid, tanh, relu, leaky_relu, elu, gelu, swish, softmax
-- **4 optimizers**: SGD, Momentum, Adam, AdamW (with decoupled weight decay)
-- **Weight initialization**: Xavier/Glorot, He/Kaiming, orthogonal, normal, auto (selects based on activation)
-- **Regularization**: L2 weight decay, dropout (inverted, with train/eval mode)
-- **Mini-batch training** with shuffling
-- **Loss functions**: MSE, cross-entropy, categorical cross-entropy
-- **Gradient checking**: numerical gradient verification
-- **Versioned JSON model format** (cross-language compatible)
-- **Better CLI**: --demo, --train, --predict, --info, --version, --emit-python, --emit-js
-- **Auto-download**: .mz wrapper downloads binary from GitHub release
-
-## Quick Start
-
-### From Mozhi (auto-download binary)
-
-```mozhi
-import mod from "mznn"
-mod.demo()  # downloads binary, runs XOR at 100% accuracy
-```
-
-### From Python
+> **There is only one real neural network engine** — written in modern C++.
+> Python, JavaScript, Julia and Mozhi are *thin bindings* that call into that
+> one core. No network logic is ever re-implemented in another language.
 
 ```python
-from mznn import NeuralNetwork
-import numpy as np
+from mznn import nn, optim
 
-X = np.array([[0,0],[0,1],[1,0],[1,1]])
-y = np.array([[0],[1],[1],[0]])
+model = nn.Sequential(nn.Linear(2, 8), nn.Tanh(), nn.Linear(8, 1))
+criterion = nn.MSELoss()
+optimizer = optim.Adam(model.parameters(), lr=0.02)
 
-nn = NeuralNetwork([2,8,1], activation='tanh', optimizer='adam', lr=0.01, seed=42)
-nn.train(X, y, epochs=2000, batch_size=4)
-print(f"Accuracy: {nn.accuracy(X, y)}")  # 1.0
-
-# Gradient check
-err = nn.gradient_check(X, y)
-print(f"Gradient error: {err:.2e}")  # < 1e-4
-
-# Save/Load
-nn.save('model.json')
-nn2 = NeuralNetwork.load('model.json')
+for epoch in range(2000):
+    loss = criterion(model(X), y)      # forward + loss, in the engine
+    optimizer.zero_grad()
+    loss.backward()                    # backprop through the engine
+    optimizer.step()
 ```
 
-### From C++ (binary)
+That same loop also runs from JavaScript, Julia and Mozhi.
 
-```bash
-g++ -std=c++17 -O2 -s -o mznn cpp/mznn.cpp -lm
-./mznn --demo
-./mznn --train data.csv 2000
-./mznn --info
+---
+
+## Architecture
+
+```
+mznn/
+├── core/                        # SINGLE source of truth (C++)
+│   ├── include/mznn/
+│   │   ├── tensor.hpp           # Tensor (2D matrix + optional grad)
+│   │   ├── module.hpp           # nn.Module base (forward/backward/parameters)
+│   │   ├── linear.hpp           # nn.Linear
+│   │   ├── activations.hpp      # sigmoid/tanh/relu/leaky_relu/elu/gelu/silu/softmax
+│   │   ├── dropout.hpp          # inverted dropout (train/eval)
+│   │   ├── sequential.hpp       # nn.Sequential
+│   │   ├── loss.hpp             # MSE / CrossEntropy / BCE (+ gradient)
+│   │   ├── optim.hpp            # SGD / SGD+Momentum / Adam / AdamW
+│   │   ├── serialize.hpp        # versioned JSON model format
+│   │   ├── model.hpp            # C-facing Model wrapper + flat params
+│   │   └── c_api.h              # stable C API (the binding boundary)
+│   ├── src/c_api.cpp            # C API implementation
+│   ├── tools/mznn_cli.cpp       # CLI + --serve JSON bridge
+│   └── CMakeLists.txt / Makefile
+│
+├── python/mznn/                 # PyTorch-like Python frontend (ctypes → C API)
+│   ├── nn.py, optim.py, loss.py, functional.py, module.py, tensor.py
+│   └── examples/  tests/
+│
+├── javascript/mznn.js           # PyTorch-like JS binding (koffi FFI → C API)
+├── julia/mznn.jl                # PyTorch-like Julia binding (ccall → C API)
+├── mz/  pkg/                    # Mozhi binding (CLI / --serve bridge)
+│
+├── examples/                    # shared data + Mozhi demos
+├── tests/                       # core, python, cross-language tests
+└── docs/                        # architecture & tutorials
 ```
 
-### From JavaScript
+### Design rules
 
-```bash
-node javascript/mznn.js --demo
-```
+1. **One engine only** — all math lives in `core/`. Bindings only marshal data.
+2. **PyTorch-like Python API** — `nn.Linear`, `nn.Sequential`, `model(x)`,
+   `criterion(output, target)`, `optimizer.step()`, `model.train()/eval()`.
+3. **Consistent experience across languages** — the same model can be created,
+   trained, saved and loaded from any language via a shared versioned JSON format.
+4. **Lightweight & educational** — CPU only, no CUDA, no heavy deps, readable code.
 
-## Design Philosophy
-
-mznn stays simple and multi-language on purpose:
-- **Educational first** — code should be readable by a motivated student
-- **No heavy dependencies** — numpy for Python is fine; no Eigen/Torch/etc
-- **CPU only** — no GPU, CUDA, or native acceleration
-- **MLP only** — no CNN, RNN, attention, or transformers
-- **Consistent API** — same concepts across Python, C++, JS, Julia
-- **Cross-language models** — train in Python, predict in C++
+---
 
 ## Languages
 
-| Language | File | Features |
-|----------|------|----------|
-| Python | `python/mznn.py` | Full: 8 activations, 4 optimizers, save/load, gradient check |
-| C++ | `cpp/mznn.cpp` | Full: 7 activations, 4 optimizers, mini-batch, CLI |
-| JavaScript | `javascript/mznn.js` | Full: 7 activations, Adam, mini-batch |
-| Julia | `julia/mznn.jl` | Basic: sigmoid, tanh, relu, SGD |
+| Language   | File                  | How it reaches the engine          |
+|------------|-----------------------|------------------------------------|
+| **Python** | `python/mznn/`        | `ctypes` → C API (primary frontend)|
+| **C++**    | `core/tools/mznn_cli` | native (it *is* the engine)        |
+| **JavaScript** | `javascript/mznn.js` | `koffi` FFI → C API               |
+| **Julia**  | `julia/mznn.jl`       | `ccall` → C API                    |
+| **Mozhi**  | `mz/mznn.mz`          | CLI / `--serve` JSON bridge        |
+
+## Building & running
+
+```bash
+# 1. build the single engine
+cd core && make            # -> core/build/libmznn.so  and  core/build/mznn (CLI)
+
+# 2. Python frontend
+cd python && pip install -e .          # or: PYTHONPATH=python
+python examples/xor.py
+
+# 3. JavaScript frontend (needs koffi)
+cd javascript && npm install
+node examples/xor.js
+
+# 4. Julia frontend
+julia julia/examples/xor.jl
+
+# 5. Mozhi frontend
+mozhi examples/xor_demo.mz
+```
+
+### CLI
+
+```bash
+./core/build/mznn --version
+./core/build/mznn --info
+./core/build/mznn --demo              # train XOR, report accuracy
+./core/build/mznn --train data.csv 2000 8 tanh adam
+./core/build/mznn --predict model.json 0 1
+./core/build/mznn --serve             # line-JSON protocol (for bindings)
+```
+
+### Tests
+
+```bash
+make -C core test                     # C++ core tests
+PYTHONPATH=python python tests/test_python.py      # Python tests
+NODE_PATH=$(npm root) node javascript/examples/xor.js
+bash tests/cross_language.sh          # train in Python, predict in JS + C++
+```
+
+## What's supported
+
+- **Modules**: `Linear`, activations (`ReLU`, `GELU`, `SiLU/Swish`, `Tanh`,
+  `Sigmoid`, `LeakyReLU`, `ELU`, `Softmax`), `Dropout`, `Sequential`.
+- **Losses**: `MSELoss`, `CrossEntropyLoss`, `BCELoss`.
+- **Optimizers**: `SGD`, `SGD+Momentum`, `Adam`, `AdamW`.
+- **Regularization**: L2/weight-decay, inverted dropout with `train()`/`eval()`.
+- **Mini-batch training**, gradient checking, parameter access & update.
+- **Versioned, portable model format** (JSON) shared by all languages.
 
 ## License
 

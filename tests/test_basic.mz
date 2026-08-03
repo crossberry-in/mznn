@@ -1,32 +1,15 @@
-# mznn — Basic Tests
+# mznn — basic tests (Mozhi)
 import mod from "../mz/mznn.mz"
 
 echo("Running mznn tests...")
 
-# Test info
-info = mod.info()
-if info != "" {
-    echo("  ✓ info() works")
-}
+# info/version
+if mod.version() == "2.1.0" { echo("  ok - version()") }
+if mod.info() != "" { echo("  ok - info()") }
 
-# Test XOR data creation
-data_path = mod.create_xor_data()
-if file_exists(data_path) {
-    echo("  ✓ create_xor_data() works")
-    content = read_file(data_path)
-    if content.contains("0,0,0") {
-        echo("  ✓ XOR data correct")
-    }
-}
-
-# Test C++ demo (if g++ available)
-cpp_result = mod.demo_cpp()
-if cpp_result != "" {
-    echo("  ✓ demo_cpp() works")
-}
+# demo runs on the engine
+res = mod.demo()
+if res.contains("accuracy") { echo("  ok - demo() trains XOR") }
 
 echo("")
 echo("Tests complete!")
-echo("")
-echo("Note: Full training tests require numpy (pip install numpy)")
-echo("Run: mozhi-interpreter examples/train_demo.mz")
