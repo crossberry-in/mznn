@@ -1,15 +1,27 @@
-# mznn — nn namespace (torch.nn analog).
-# Composes the module and loss definitions into a single `nn` namespace so
-# user code reads `from mznn import nn; nn.Linear, nn.Sequential, ...`.
-from .module import (
-    Module, Parameter, Sequential, Linear, Dropout,
-    ReLU, LeakyReLU, Tanh, Sigmoid, ELU, GELU, SiLU, Swish, Softmax,
-)
-from .loss import MSELoss, CrossEntropyLoss, BCELoss
+# mznn — `nn` namespace (PyTorch-like modules + losses).
+# Dispatches to the active backend: C++ engine (default) or real PyTorch.
+from . import backend
 
-__all__ = [
-    "Module", "Parameter", "Sequential", "Linear", "Dropout",
-    "ReLU", "LeakyReLU", "Tanh", "Sigmoid", "ELU", "GELU", "SiLU", "Swish",
-    "Softmax",
-    "MSELoss", "CrossEntropyLoss", "BCELoss",
-]
+
+def _ns():
+    if backend.current() == "torch":
+        from ._torch import nn as _t
+        return _t
+    from ._cpp import nn as _c
+    return _c
+
+
+def __getattr__(name):
+    ns = _ns()
+    if hasattr(ns, name):
+        return getattr(ns, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted(dir(_ns()))
+
+
+__all__ = ["Sequential", "Module", "Parameter", "Linear", "Dropout",
+           "ReLU", "LeakyReLU", "Tanh", "Sigmoid", "ELU", "GELU", "SiLU",
+           "Swish", "Softmax", "MSELoss", "CrossEntropyLoss", "BCELoss"]

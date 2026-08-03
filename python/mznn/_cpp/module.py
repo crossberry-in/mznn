@@ -3,7 +3,7 @@
 # thin descriptor; the actual computation is performed by the shared C++
 # engine, which is built once from these descriptors.
 import numpy as np
-from . import _lib
+from .. import _lib
 from .tensor import Tensor
 
 

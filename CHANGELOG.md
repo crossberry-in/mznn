@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.2.0 — Real-PyTorch backend + Java binding
+
+- **Real-PyTorch backend** for the Python frontend: the same PyTorch-like API
+  (`nn.Sequential`, `nn.Linear`, `optim.Adam`, `loss.backward()`) executed by
+  the actual `torch` library (`torch.nn`, `torch.optim`, autograd).
+  - Backend switcher: `mznn.use_torch()` / `mznn.use_cpp()` / `available_backends()`.
+  - Broad `torch.nn` surface for the "all features" scope: `Conv1d/2d/3d`,
+    `MaxPool/AvgPool`, `BatchNorm1d/2d`, `LayerNorm`, `GroupNorm`, `InstanceNorm`,
+    `Flatten`, `Embedding`, `RNN`, `LSTM`, `GRU`, `PReLU`, `ReLU6`, `Softplus`,
+    `Hardsigmoid`, and more.
+  - `CrossEntropyLoss` kept compatible (softmax probabilities + class indices)
+    so existing examples run unchanged.
+- **Java binding** (`java/`) — PyTorch-like binding driving the C++ engine over
+  the `--serve` protocol via `ProcessBuilder` (no native lib needed).
+  - `MznnModel`, `MznnOptimizer` (SGD/Adam/AdamW), `MznnLoss`, `Mznn.init()`.
+- Backend-dispatch architecture: C++-engine code moved into `_cpp/`, torch into
+  `_torch/`; `nn`, `optim`, `loss`, `F` dispatch on the active backend.
+- Examples: `backend_switch.py` (same model on both backends), `cnn_mnistlike.py`
+  (CNN on torch). Docs: `docs/torch_backend.md`.
+
 ## 2.1.0 — PyTorch-like multi-language library (single engine)
 
 Rebuilt from the ground up as a **single-engine** library:

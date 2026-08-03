@@ -3,12 +3,17 @@
 **Version 2.1.0** · MIT · *educational & lightweight*
 
 mznn is a neural network library whose API and design philosophy feel close to
-**PyTorch**, but with a deliberately simple, dependency-light implementation
-and a **single shared engine**.
+**PyTorch**, with a deliberately simple, dependency-light implementation and a
+**single shared engine** — plus an optional **real-PyTorch backend**.
 
-> **There is only one real neural network engine** — written in modern C++.
-> Python, JavaScript, Julia and Mozhi are *thin bindings* that call into that
-> one core. No network logic is ever re-implemented in another language.
+> **One real neural network engine** — written in modern C++. Python,
+> JavaScript, Julia, Java and Mozhi are *thin bindings* that call into that one
+> core. No network logic is ever re-implemented in another language.
+>
+> **Optional real-PyTorch backend** — the same PyTorch-like Python API can also
+> run on the actual PyTorch library (`torch.nn`, `torch.optim`, autograd), with
+> a broad surface (CNN, RNN, normalization, ...). Switch with one call:
+> `mznn.use_torch()` / `mznn.use_cpp()`.
 
 ```python
 from mznn import nn, optim
@@ -49,12 +54,16 @@ mznn/
 │   ├── tools/mznn_cli.cpp       # CLI + --serve JSON bridge
 │   └── CMakeLists.txt / Makefile
 │
-├── python/mznn/                 # PyTorch-like Python frontend (ctypes → C API)
-│   ├── nn.py, optim.py, loss.py, functional.py, module.py, tensor.py
+├── python/mznn/                 # PyTorch-like Python frontend
+│   ├── _cpp/                    #   C++ engine backend (ctypes → C API)
+│   ├── _torch/                  #   real-PyTorch backend (torch.nn/optim/autograd)
+│   ├── backend.py               #   use_torch() / use_cpp() switcher
+│   ├── nn.py, optim.py, loss.py, functional.py   # backend-dispatching API
 │   └── examples/  tests/
 │
 ├── javascript/mznn.js           # PyTorch-like JS binding (koffi FFI → C API)
 ├── julia/mznn.jl                # PyTorch-like Julia binding (ccall → C API)
+├── java/                        # PyTorch-like Java binding (ProcessBuilder → --serve)
 ├── mz/  pkg/                    # Mozhi binding (CLI / --serve bridge)
 │
 ├── examples/                    # shared data + Mozhi demos
@@ -77,9 +86,10 @@ mznn/
 
 | Language   | File                  | How it reaches the engine          |
 |------------|-----------------------|------------------------------------|
-| **Python** | `python/mznn/`        | `ctypes` → C API (primary frontend)|
+| **Python** | `python/mznn/`        | `ctypes` → C API (primary frontend); also a real-PyTorch backend |
 | **C++**    | `core/tools/mznn_cli` | native (it *is* the engine)        |
 | **JavaScript** | `javascript/mznn.js` | `koffi` FFI → C API               |
+| **Java**   | `java/src/mznn/*.java`| ProcessBuilder → `--serve` bridge  |
 | **Julia**  | `julia/mznn.jl`       | `ccall` → C API                    |
 | **Mozhi**  | `mz/mznn.mz`          | CLI / `--serve` JSON bridge        |
 
@@ -89,18 +99,26 @@ mznn/
 # 1. build the single engine
 cd core && make            # -> core/build/libmznn.so  and  core/build/mznn (CLI)
 
-# 2. Python frontend
+# 2. Python frontend (C++ engine, default)
 cd python && pip install -e .          # or: PYTHONPATH=python
 python examples/xor.py
+
+# 2b. Python on the real-PyTorch backend (optional)
+pip install torch                        # CPU wheel is fine
+python -c "import mznn; mznn.use_torch()"   # then run the same examples
+python examples/cnn_mnistlike.py
 
 # 3. JavaScript frontend (needs koffi)
 cd javascript && npm install
 node examples/xor.js
 
-# 4. Julia frontend
+# 4. Java frontend (needs java/javac 11+; drives the C++ engine via --serve)
+cd java && make run                      # compiles & runs the XOR example
+
+# 5. Julia frontend
 julia julia/examples/xor.jl
 
-# 5. Mozhi frontend
+# 6. Mozhi frontend
 mozhi examples/xor_demo.mz
 ```
 
@@ -119,13 +137,16 @@ mozhi examples/xor_demo.mz
 
 ```bash
 make -C core test                     # C++ core tests
-PYTHONPATH=python python tests/test_python.py      # Python tests
+PYTHONPATH=python python tests/test_python.py         # Python (C++ backend)
+PYTHONPATH=python python tests/test_torch_backend.py  # Python (torch backend)
+(cd java && make run)                 # Java binding
 NODE_PATH=$(npm root) node javascript/examples/xor.js
 bash tests/cross_language.sh          # train in Python, predict in JS + C++
 ```
 
 ## What's supported
 
+### C++ engine (all languages)
 - **Modules**: `Linear`, activations (`ReLU`, `GELU`, `SiLU/Swish`, `Tanh`,
   `Sigmoid`, `LeakyReLU`, `ELU`, `Softmax`), `Dropout`, `Sequential`.
 - **Losses**: `MSELoss`, `CrossEntropyLoss`, `BCELoss`.
@@ -133,6 +154,13 @@ bash tests/cross_language.sh          # train in Python, predict in JS + C++
 - **Regularization**: L2/weight-decay, inverted dropout with `train()`/`eval()`.
 - **Mini-batch training**, gradient checking, parameter access & update.
 - **Versioned, portable model format** (JSON) shared by all languages.
+
+### Real-PyTorch backend (Python only)
+- The same PyTorch-like API, but executed by actual `torch` (autograd).
+- Broad surface: `Conv1d/2d/3d`, `ConvTranspose2d`, `MaxPool/AvgPool`,
+  `BatchNorm1d/2d`, `LayerNorm`, `GroupNorm`, `InstanceNorm`, `Flatten`,
+  `Embedding`, `RNN`, `LSTM`, `GRU`, `PReLU`, `ReLU6`, `Softplus`, `Hardsigmoid`,
+  and more — CPU only (CUDA optional via torch).
 
 ## License
 

@@ -17,6 +17,10 @@ node_modules/
 # Julia
 *.ji
 
+# Java
+java/build/
+*.class
+
 # Runtime artifacts
 *.exe
 mznn_cpp
