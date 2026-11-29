@@ -3,7 +3,7 @@
 Run from the repository root:
 
 ```bash
-./scripts/install-mozhi.sh
+bash scripts/install-mozhi.sh
 mozhi examples/xor.mz
 ```
 
