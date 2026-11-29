@@ -1,0 +1,24 @@
+# mznn package/build helper metadata (project-level)
+name: mznn
+version: 3.0.0
+description: Multi-language neural network library with Mozhi package.
+repository: https://github.com/crossberry-in/mznn
+license: MIT
+
+build:
+  shell: ./build.sh
+  cpp:
+    directory: core
+    command: make
+
+run:
+  cli-demo: ./core/build/mznn --demo
+  mozhi-xor: mozhi examples/xor.mz
+
+test:
+  cpp: make -C core test
+  python: PYTHONPATH=python python tests/test_python.py
+  cross-language: bash tests/cross_language.sh
+
+clean:
+  shell: make -C core clean
