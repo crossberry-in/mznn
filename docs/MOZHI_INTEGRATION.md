@@ -7,9 +7,9 @@ mznn includes a pure-Mozhi implementation at `mz/mznn.mz`. This implementation d
 The documented Mozhi library layout uses `MOZHI_LIB_DIR` (default: `~/.mozhi/libs`). Install the mznn module there:
 
 ```bash
-./scripts/install-mozhi.sh
+bash scripts/install-mozhi.sh
 # or use a custom library directory:
-MOZHI_LIB_DIR=/path/to/libs ./scripts/install-mozhi.sh
+MOZHI_LIB_DIR=/path/to/libs bash scripts/install-mozhi.sh
 ```
 
 The installer downloads the library from the repository's main branch and places it at `mznn/mznn.mz`.
